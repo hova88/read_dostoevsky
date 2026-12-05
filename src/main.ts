@@ -48,7 +48,7 @@ const chineseCrime: Book = {
   id: 'crime-zh',
   title: '罪与罚',
   shortTitle: '罪与罚',
-  audio: { timeline: './audio/crime-zh.timeline.json', reader: '中文朗读 · 汝龙译本' },
+  audio: { timeline: './audio/crime-zh.timeline.json?v=aac', reader: '中文朗读 · 汝龙译本' },
   year: '1866',
   load: async () => (await import('../books/crime_and_punishment_zh.md?raw')).default,
 }
@@ -363,8 +363,9 @@ function updateAudioPosition() {
   const index = findTiming(audio.currentTime, timings)
   const timing = timings[index]
   const next = timings[index + 1]
-  // Keep the completed cue through a short breath, but clear it during unaligned passages.
-  const highlightEnd = next && next.start - timing.end <= .8 ? next.start : timing.end
+  // Hold the tint through breaths between adjacent sentences and clear it for unaligned passages.
+  const breathLimit = next?.i === timing.i + 1 ? 2 : .8
+  const highlightEnd = next && next.start - timing.end <= breathLimit ? next.start : timing.end
   if (audio.currentTime < timing.start || (activeBook === chineseCrime && audio.currentTime >= highlightEnd)) {
     activeSentence?.classList.remove('is-speaking')
     activeSentence = null
