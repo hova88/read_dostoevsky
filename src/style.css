@@ -125,3 +125,29 @@ h1 { max-width: 12ch; margin: 24px 0 28px; overflow-wrap: break-word; font-size:
 .reading-tools { justify-self: end; display: flex; align-items: center; gap: 18px; }
 .edition-button { padding: 8px 0; border: 0; background: transparent; color: var(--ink); font: 500 13px/1 var(--sans); cursor: pointer; }
 .book:lang(zh-CN) .book-body { font-family: 'Songti SC', 'Noto Serif CJK SC', 'SimSun', serif; line-height: 1.85; }
+
+::highlight(spoken-paragraph) {
+  background: rgb(154 77 49 / 21%);
+  text-decoration: underline;
+  text-decoration-color: #9a4d31;
+}
+.reading-cursor {
+  position: absolute; z-index: 4; width: 16px; padding: 0; border: 0; background: transparent;
+  transform: translateX(-50%); touch-action: none; cursor: grab;
+}
+.reading-cursor::after {
+  content: ''; display: block; width: 2px; height: 100%; margin: auto; background: #9a4d31;
+  animation: reading-blink 1.15s steps(1) infinite;
+}
+.reading-cursor.dragging { pointer-events: none; }
+.reading-cursor.dragging::after, .reading-cursor:hover::after { animation: none; }
+@keyframes reading-blink { 75% { opacity: .15; } }
+.audio-player { grid-template-columns: auto 1fr auto auto; }
+.audio-speed { font: 500 12px var(--sans); color: inherit; background: var(--paper); border: 0; cursor: pointer; }
+@media (max-width: 600px) { .audio-player { grid-template-columns: 1fr auto auto; } }
+@media (prefers-color-scheme: dark) {
+  ::highlight(spoken-paragraph) { background: rgb(220 145 111 / 25%); text-decoration-color: #dc916f; }
+  .reading-cursor::after { background: #dc916f; }
+}
+@media (prefers-reduced-motion: reduce) { .reading-cursor::after { animation: none; } }
+@media print { .reading-cursor { display: none; } }

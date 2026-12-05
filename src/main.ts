@@ -1,4 +1,5 @@
 import './style.css'
+import { ParagraphCursor } from './paragraph-cursor'
 
 type Book = {
   id: string
@@ -81,12 +82,16 @@ app.innerHTML = `
     </div>
   </aside>
   <main class="reading-shell"><p class="loading">Opening the book…</p></main>
+  <button type="button" class="reading-cursor" hidden title="单击暂停或继续，拖动调整朗读位置" aria-label="朗读光标，左右方向键调整进度"></button>
   <div class="audio-player" aria-hidden="true">
     <audio preload="metadata"></audio>
     <button class="audio-toggle" type="button" aria-label="Play audiobook">
       <span class="audio-icon" aria-hidden="true"></span><span class="audio-action">Listen</span>
     </button>
     <span class="audio-reader"></span>
+    <select class="audio-speed" aria-label="Playback speed">
+      ${[.75, 1, 1.25, 1.5, 1.75, 2].map(rate => `<option value="${rate}">${rate}×</option>`).join('')}
+    </select>
     <span class="audio-time">0:00</span>
   </div>
 `
@@ -111,6 +116,42 @@ let activeSentence: HTMLElement | null = null
 let bufferWait: AbortController | null = null
 let audioFrame = 0
 let suppressFollowUntil = 0
+
+const speed = player.querySelector<HTMLSelectElement>('.audio-speed')!
+const savedRate = localStorage.getItem('reading-speed')
+speed.value = Array.from(speed.options).some(option => option.value === savedRate) ? savedRate! : '1'
+function applySpeed() {
+  audio.defaultPlaybackRate = Number(speed.value)
+  audio.playbackRate = Number(speed.value)
+}
+speed.onchange = () => {
+  applySpeed()
+  localStorage.setItem('reading-speed', speed.value)
+}
+
+function seekAudio(track: number, time: number, play: boolean) {
+  bufferWait?.abort()
+  if (track !== activeTrack || !audioReady) {
+    loadAudioTrack(track, time, play)
+    return
+  }
+  audio.pause()
+  audio.currentTime = time
+  updateAudioState()
+  if (play) void playWhenBuffered().catch(updateAudioState)
+}
+const cursorButton = document.querySelector<HTMLButtonElement>('.reading-cursor')!
+const cursor = new ParagraphCursor(cursorButton, () => {
+  const playing = !audio.paused || Boolean(bufferWait)
+  if (playing) toggleAudio()
+  return playing
+}, toggleAudio, seekAudio)
+cursorButton.onkeydown = (event) => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  const step = event.key === 'ArrowLeft' ? -1 : 1
+  seekAudio(activeTrack, Math.min(audio.duration, Math.max(0, audio.currentTime + step)), !audio.paused)
+}
 
 const editionButton = document.querySelector<HTMLButtonElement>('.edition-button')!
 editionButton.addEventListener('click', () => {
@@ -150,7 +191,11 @@ async function openBook(book: Book, chapter?: number) {
   discardNextAudio()
   audio.pause()
   player.setAttribute('aria-hidden', 'true')
+  cursor.clear()
+  shell.onclick = null
   activeBook = book
+  progress.parentElement!.hidden = book === chineseCrime
+  speed.setAttribute('aria-label', book === chineseCrime ? '播放速度' : 'Playback speed')
   shell.innerHTML = '<p class="loading">Opening the book…</p>'
   closePanels()
   const markdown = await book.load()
@@ -324,6 +369,24 @@ async function prepareAudio(book: Book, version: number) {
 function bindSentenceInteraction() {
   const bySentence = new Map(timeline.map((timing) => [timing.i, timing]))
   sentenceElements = Array.from(shell.querySelectorAll<HTMLElement>('[data-sentence]'))
+  if (activeBook === chineseCrime) {
+    cursor.bind(sentenceElements, timeline)
+    const paragraphs = new Map<HTMLElement, Timing>()
+    for (const timing of timeline) {
+      const paragraph = sentenceElements[timing.i]?.parentElement
+      if (paragraph && !paragraphs.has(paragraph)) paragraphs.set(paragraph, timing)
+    }
+    shell.onclick = (event) => {
+      const paragraph = event.target instanceof Element ? event.target.closest('p') : null
+      if (!paragraph || window.getSelection()?.toString()) return
+      if (!audio.paused || bufferWait || paragraph === cursor.paragraph) toggleAudio()
+      else {
+        const first = paragraphs.get(paragraph)
+        if (first) seekAudio(first.track ?? 0, first.start, true)
+      }
+    }
+    return
+  }
   sentenceElements.forEach((sentence) => {
     const timing = bySentence.get(Number(sentence.dataset.sentence))
     if (!timing) {
@@ -333,7 +396,6 @@ function bindSentenceInteraction() {
     sentence.addEventListener('click', () => {
       const track = timing.track ?? 0
       if (track === activeTrack && audioReady) {
-        if (activeBook === chineseCrime) audio.pause()
         audio.currentTime = timing.start
         void playWhenBuffered().catch(updateAudioState)
       } else {
@@ -359,7 +421,7 @@ async function playWhenBuffered() {
     const bufferedEnough = () => {
       if (!audioReady || element.seeking) return false
       const time = element.currentTime
-      const target = Math.min(time + 8, element.duration - .05)
+      const target = Math.min(time + 8 * element.playbackRate, element.duration - .05)
       for (let i = 0; i < element.buffered.length; i++) {
         if (element.buffered.start(i) <= time + .05 && element.buffered.end(i) >= target) return true
       }
@@ -414,11 +476,12 @@ function updateAudioPosition() {
   if (!timings.length) return
   const index = findTiming(audio.currentTime, timings)
   const timing = timings[index]
-  const next = timings[index + 1]
-  // Hold the tint through breaths between adjacent sentences and clear it for unaligned passages.
-  const breathLimit = next?.i === timing.i + 1 ? 2 : .8
-  const highlightEnd = next && next.start - timing.end <= breathLimit ? next.start : timing.end
-  if (audio.currentTime < timing.start || (activeBook === chineseCrime && audio.currentTime >= highlightEnd)) {
+  if (activeBook === chineseCrime) {
+    cursor.show(timing, audio.currentTime, !audio.paused && Date.now() >= suppressFollowUntil)
+    if (!audio.paused) audioFrame = requestAnimationFrame(updateAudioPosition)
+    return
+  }
+  if (audio.currentTime < timing.start) {
     activeSentence?.classList.remove('is-speaking')
     activeSentence = null
     if (!audio.paused) audioFrame = requestAnimationFrame(updateAudioPosition)
@@ -519,6 +582,7 @@ function loadAudioTrack(track: number, time = 0, autoplay = false) {
     audio.src = source.file
   }
   activeTrack = track
+  applySpeed()
   const requestPlay = () => {
     const version = opening
     void playWhenBuffered().catch((error: DOMException) => {
@@ -535,6 +599,7 @@ function loadAudioTrack(track: number, time = 0, autoplay = false) {
   const ready = () => {
     audio.onloadedmetadata = null
     audioReady = true
+    applySpeed()
     if (time > 0) audio.currentTime = Math.min(time, audio.duration || time)
     updateAudioState()
     if (autoplay && activeBook !== chineseCrime) requestPlay()
