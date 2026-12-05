@@ -6,7 +6,7 @@ The public-domain source PDFs live in `books/`. Reader-ready Markdown editions s
 
 ## Synchronized audio
 
-*Notes from the Underground*, *Crime and Punishment*, and *The Brothers Karamazov* include synchronized public-domain LibriVox recordings. Compact MP4 audio is stored in `public/audio/`; sentence timings live beside it as JSON timing facts. The interface keeps playback secondary to the text: the current sentence receives a fine moving underline, clicking a sentence seeks to it, and hovering the spoken sentence temporarily pauses playback. Long recordings are split by chapter so seeking does not require downloading an entire novel.
+*Notes from the Underground*, *Crime and Punishment*, and *The Brothers Karamazov* include synchronized public-domain LibriVox recordings. Compact MP4 audio is stored in `public/audio/`; sentence timings live beside it as JSON timing facts. The interface keeps playback secondary to the text: the current sentence receives a moving underline and a translucent highlight. Clicking a sentence seeks to it. Playback continues through sentence changes and preloads the next track near the end of the current one. Long recordings are split by chapter so seeking does not require downloading an entire novel.
 
 The Underground timeline is derived from a matching caption track with `scripts/build_audio_timeline.py`. The two novels are reproducibly built from their LibriVox ZIP downloads with local Whisper word timestamps aligned against the exact Garnett text in `books/`:
 

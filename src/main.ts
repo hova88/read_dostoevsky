@@ -96,7 +96,8 @@ const contents = document.querySelector<HTMLElement>('.contents')!
 const shell = document.querySelector<HTMLElement>('.reading-shell')!
 const progress = document.querySelector<HTMLElement>('.progress span')!
 const player = document.querySelector<HTMLElement>('.audio-player')!
-const audio = player.querySelector('audio')!
+let audio = player.querySelector('audio')!
+let nextAudio: HTMLAudioElement | null = null
 const audioToggle = player.querySelector<HTMLButtonElement>('.audio-toggle')!
 const audioAction = player.querySelector<HTMLElement>('.audio-action')!
 const audioTime = player.querySelector<HTMLElement>('.audio-time')!
@@ -108,7 +109,6 @@ let audioTracks: AudioTrack[] = []
 let activeTrack = 0
 let activeSentence: HTMLElement | null = null
 let audioFrame = 0
-let resumeAfterHover = false
 let suppressFollowUntil = 0
 
 const editionButton = document.querySelector<HTMLButtonElement>('.edition-button')!
@@ -128,14 +128,12 @@ document.querySelectorAll<HTMLButtonElement>('[data-book]').forEach((button) => 
   button.addEventListener('click', () => selectBook(button.dataset.book!))
 })
 document.addEventListener('keydown', (event) => event.key === 'Escape' && closePanels())
+window.addEventListener('pagehide', saveAudioPosition)
 window.addEventListener('scroll', updateProgress, { passive: true })
 window.addEventListener('wheel', suspendAudioFollow, { passive: true })
 window.addEventListener('touchstart', suspendAudioFollow, { passive: true })
 audioToggle.addEventListener('click', toggleAudio)
-audio.addEventListener('play', updateAudioState)
-audio.addEventListener('pause', updateAudioState)
-audio.addEventListener('ended', advanceAudioTrack)
-audio.addEventListener('timeupdate', saveAudioPosition)
+attachAudioEvents(audio)
 
 let opening = 0
 let restoring = false
@@ -147,7 +145,7 @@ async function openBook(book: Book, chapter?: number) {
   saveAudioPosition()
   audioReady = false
   audio.onloadedmetadata = null
-  resumeAfterHover = false
+  discardNextAudio()
   audio.pause()
   player.setAttribute('aria-hidden', 'true')
   activeBook = book
@@ -339,16 +337,6 @@ function bindSentenceInteraction() {
         loadAudioTrack(track, timing.start, true)
       }
     })
-    sentence.addEventListener('pointerenter', () => {
-      if (sentence !== activeSentence || audio.paused) return
-      resumeAfterHover = true
-      audio.pause()
-    })
-    sentence.addEventListener('pointerleave', () => {
-      if (!resumeAfterHover) return
-      resumeAfterHover = false
-      void audio.play()
-    })
   })
 }
 
@@ -362,6 +350,7 @@ function updateAudioState() {
   player.classList.toggle('is-playing', playing)
   const zh = activeBook === chineseCrime
   audioToggle.setAttribute('aria-label', zh ? (playing ? '暂停朗读' : '播放朗读') : (playing ? 'Pause audiobook' : 'Play audiobook'))
+  updateAudioTime()
   audioAction.textContent = playing ? (zh ? '暂停' : 'Pause')
     : audio.currentTime ? (zh ? '继续' : 'Resume') : (zh ? '朗读' : 'Listen')
   cancelAnimationFrame(audioFrame)
@@ -371,11 +360,14 @@ function updateAudioState() {
 function updateAudioPosition() {
   const timings = trackTimelines[activeTrack] ?? []
   if (!timings.length) return
-  const timing = timings[findTiming(audio.currentTime, timings)]
-  if (audio.currentTime < timing.start || (activeBook === chineseCrime && audio.currentTime >= timing.end)) {
+  const index = findTiming(audio.currentTime, timings)
+  const timing = timings[index]
+  const next = timings[index + 1]
+  // Keep the completed cue through a short breath, but clear it during unaligned passages.
+  const highlightEnd = next && next.start - timing.end <= .8 ? next.start : timing.end
+  if (audio.currentTime < timing.start || (activeBook === chineseCrime && audio.currentTime >= highlightEnd)) {
     activeSentence?.classList.remove('is-speaking')
     activeSentence = null
-    updateAudioTime()
     if (!audio.paused) audioFrame = requestAnimationFrame(updateAudioPosition)
     return
   }
@@ -390,7 +382,6 @@ function updateAudioPosition() {
     followSentence(sentence)
   }
   sentence?.style.setProperty('--sentence-progress', `${ratio * 100}%`)
-  updateAudioTime()
   if (!audio.paused) audioFrame = requestAnimationFrame(updateAudioPosition)
 }
 
@@ -423,20 +414,78 @@ function saveAudioPosition() {
   }
 }
 
+function attachAudioEvents(element: HTMLAudioElement) {
+  element.onplay = updateAudioState
+  element.onpause = updateAudioState
+  element.onended = advanceAudioTrack
+  element.ontimeupdate = () => {
+    if (!audioReady) return
+    updateAudioTime()
+    saveAudioPosition()
+    const next = audioTracks[activeTrack + 1]
+    if (next && !nextAudio && !audio.paused && audio.duration - audio.currentTime <= 20) {
+      nextAudio = new Audio()
+      nextAudio.preload = 'auto'
+      nextAudio.src = next.file
+    }
+  }
+}
+
+function discardNextAudio() {
+  if (!nextAudio) return
+  nextAudio.removeAttribute('src')
+  nextAudio.load()
+  nextAudio = null
+}
+
+function replacePlayerAudio(replacement: HTMLAudioElement) {
+  const previous = audio
+  previous.onplay = previous.onpause = previous.onended = previous.ontimeupdate = null
+  previous.pause()
+  previous.replaceWith(replacement)
+  previous.removeAttribute('src')
+  previous.load()
+  audio = replacement
+  attachAudioEvents(audio)
+}
+
 function loadAudioTrack(track: number, time = 0, autoplay = false) {
   const source = audioTracks[track]
   if (!source) return
-  activeTrack = track
   audioReady = false
-  audio.src = source.file
-  audio.onloadedmetadata = () => {
+  audio.onloadedmetadata = null
+  const previous = audio
+  const prepared = track === activeTrack + 1 && !nextAudio?.error ? nextAudio : null
+  if (prepared) {
+    nextAudio = null
+    replacePlayerAudio(prepared)
+  } else {
+    discardNextAudio()
+    audio.preload = autoplay ? 'auto' : 'metadata'
+    audio.src = source.file
+  }
+  activeTrack = track
+  const start = () => {
     audio.onloadedmetadata = null
     audioReady = true
-    audio.currentTime = Math.min(time, audio.duration || time)
+    if (time > 0) audio.currentTime = Math.min(time, audio.duration || time)
     updateAudioState()
-    if (autoplay) void audio.play()
+    if (autoplay) {
+      const version = opening
+      void audio.play().catch((error: DOMException) => {
+        if (version !== opening || activeTrack !== track) return
+        // Some mobile browsers grant playback only to the element the reader started.
+        if (error.name === 'NotAllowedError' && prepared && audio === prepared) {
+          replacePlayerAudio(previous)
+          loadAudioTrack(track, time, true)
+        } else {
+          updateAudioState()
+        }
+      })
+    }
   }
-  audio.load()
+  if (prepared && audio.readyState >= HTMLMediaElement.HAVE_METADATA) start()
+  else audio.onloadedmetadata = start
 }
 
 function advanceAudioTrack() {
@@ -457,7 +506,8 @@ function parseAudioPosition(value: string | null) {
 function updateAudioTime() {
   const elapsed = audioTracks.slice(0, activeTrack).reduce((sum, track) => sum + track.duration, 0) + audio.currentTime
   const duration = audioTracks.reduce((sum, track) => sum + track.duration, 0) || audio.duration
-  audioTime.textContent = `${formatTime(elapsed)} / ${formatTime(duration)}`
+  const label = `${formatTime(elapsed)} / ${formatTime(duration)}`
+  if (audioTime.textContent !== label) audioTime.textContent = label
 }
 
 function formatTime(value: number) {

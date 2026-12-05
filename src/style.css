@@ -41,8 +41,16 @@ h1 { max-width: 12ch; margin: 24px 0 28px; overflow-wrap: break-word; font-size:
 .book-body h3 { margin: 4.2em 0 1.6em; font-size: clamp(31px, 4.5vw, 44px); line-height: 1.08; letter-spacing: -.025em; }
 .book-body h4 { margin: 3.5em 0 1.5em; font: 500 12px/1.4 var(--sans); letter-spacing: .08em; text-transform: uppercase; }
 .book-body .note { margin: 3em 0; padding-left: 28px; border-left: 1px solid var(--line); color: #55534d; font-size: .88em; font-style: italic; text-indent: 0; }
-.sentence { --sentence-progress: 0%; padding-bottom: .08em; background-image: linear-gradient(#9a4d31, #9a4d31); background-position: left bottom; background-repeat: no-repeat; background-size: 0 1px; cursor: text; transition: color .25s; }
-.sentence.is-speaking { background-size: var(--sentence-progress) 1px; }
+.sentence { padding-bottom: .08em; cursor: text; }
+.sentence.is-speaking {
+  --reading-ink: #9a4d31;
+  --reading-fill: color-mix(in srgb, var(--reading-ink) 21%, transparent);
+  background-image: linear-gradient(var(--reading-ink), var(--reading-ink)), linear-gradient(var(--reading-fill), var(--reading-fill));
+  background-position: left bottom, left center;
+  background-size: var(--sentence-progress, 0%) 1px, var(--sentence-progress, 0%) 100%;
+  background-repeat: no-repeat;
+  box-decoration-break: slice;
+}
 .book-end { display: flex; align-items: center; gap: 18px; margin-top: 120px; color: var(--muted); font: 11px var(--sans); text-transform: uppercase; letter-spacing: .16em; }
 .book-end::before, .book-end::after { content: ''; height: 1px; flex: 1; background: var(--line); }
 
@@ -80,7 +88,6 @@ h1 { max-width: 12ch; margin: 24px 0 28px; overflow-wrap: break-word; font-size:
   .wordmark:hover, .contents-button:hover, .contents a:hover { color: #9a4d31; }
   .library nav button:hover { padding-left: 7px; color: #9a4d31; }
   .library nav button { transition: padding .2s, color .2s; }
-  .sentence.is-speaking:hover { color: #9a4d31; }
 }
 
 @media (max-width: 600px) {
@@ -98,6 +105,7 @@ h1 { max-width: 12ch; margin: 24px 0 28px; overflow-wrap: break-word; font-size:
 }
 
 @media (prefers-color-scheme: dark) {
+  .sentence.is-speaking { --reading-ink: #dc916f; }
   :root { --paper: #171715; --ink: #e8e6df; --muted: #918f87; --line: #363531; }
   .library-panel, .contents-panel { background: #20201d; }
   .book-body .note, .contents .level-4 { color: #aaa79d; }
