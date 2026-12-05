@@ -1,0 +1,32 @@
+name: Submit published URLs to Bing
+on: workflow_dispatch
+permissions: {}
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Submit the published sitemap URLs through IndexNow
+        shell: python
+        run: |
+          import json
+          import re
+          import urllib.request
+          import xml.etree.ElementTree as ET
+
+          host = "hova88.github.io"
+          base = f"https://{host}/read_dostoevsky/"
+          key_url = base + "indexnow-key.txt"
+          with urllib.request.urlopen(key_url, timeout=30) as response:
+              key = response.read().decode().strip()
+          if not re.fullmatch(r"[a-f0-9]{32}", key):
+              raise ValueError("Invalid published IndexNow key")
+          with urllib.request.urlopen(base + "sitemap.xml", timeout=30) as response:
+              urls = [item.text for item in ET.parse(response).iter("{http://www.sitemaps.org/schemas/sitemap/0.9}loc")]
+          if not urls or not all(url and url.startswith(base) for url in urls):
+              raise ValueError("Unexpected sitemap URLs")
+          data = {"host": host, "key": key, "keyLocation": key_url, "urlList": urls}
+          request = urllib.request.Request("https://www.bing.com/indexnow", data=json.dumps(data).encode(),
+                                           headers={"Content-Type": "application/json; charset=utf-8"})
+          with urllib.request.urlopen(request, timeout=45) as response:
+              print(f"Bing HTTP {response.status} for {len(urls)} URLs")
+              print(*urls, sep="\n")
