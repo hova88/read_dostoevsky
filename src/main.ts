@@ -48,7 +48,7 @@ const chineseCrime: Book = {
   id: 'crime-zh',
   title: '罪与罚',
   shortTitle: '罪与罚',
-  audio: { timeline: './audio/crime-zh.timeline.json?v=aac', reader: '中文朗读 · 汝龙译本' },
+  audio: { timeline: './audio/crime-zh.timeline.json?v=opus16', reader: '中文朗读 · 汝龙译本' },
   year: '1866',
   load: async () => (await import('../books/crime_and_punishment_zh.md?raw')).default,
 }

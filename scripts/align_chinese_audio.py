@@ -84,12 +84,14 @@ def main():
     tracks, timings = [], []
     for first, last, stem, cache in sorted(sections):
         source = args.input / (stem + '.m4a')
-        media = destination / (stem + '.m4a')
-        temporary = media.with_suffix('.tmp.m4a')
+        media = destination / (stem + '.voice.webm')
+        temporary = media.with_suffix('.tmp.webm')
         if not media.exists() or media.stat().st_mtime < source.stat().st_mtime:
             subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-map', '0:a:0',
-                            '-map_metadata', '-1', '-ac', '1', '-ar', '24000', '-c:a', 'aac',
-                            '-aac_coder', 'fast', '-b:a', '28k', '-movflags', '+faststart', str(temporary)], check=True)
+                            '-map_metadata', '-1', '-ac', '1', '-ar', '24000', '-c:a', 'libopus',
+                            '-application', 'lowdelay', '-frame_duration', '20', '-vbr', 'on',
+                            '-compression_level', '10', '-b:a', '16k', '-cluster_time_limit', '4000',
+                            '-cues_to_front', '1', str(temporary)], check=True)
             temporary.replace(media)
         duration = float(subprocess.check_output(['ffprobe', '-v', 'error', '-show_entries',
                          'format=duration', '-of', 'csv=p=0', str(media)]))
