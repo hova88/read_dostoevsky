@@ -59,7 +59,7 @@ app.innerHTML = `
     <div class="library-panel">
       <p class="eyebrow">The novels</p>
       <nav aria-label="Books">${books.map(renderBookLink).join('')}</nav>
-      <p class="library-note">Four works · English editions</p>
+      <p class="library-note">Four works · English editions${import.meta.env.PROD ? ' · <a class="book-guide">About this book</a>' : ''}</p>
     </div>
   </aside>
   <aside class="contents" id="contents" aria-hidden="true">
@@ -124,6 +124,8 @@ async function openBook(book: Book) {
   const { author, blocks } = parseMarkdown(markdown)
   const headings = blocks.filter((block): block is Extract<Block, { type: 'heading' }> => block.type === 'heading')
 
+  const guide = document.querySelector<HTMLAnchorElement>('.book-guide')
+  if (guide) guide.href = `./${book.title.toLowerCase().replace(/ /g, '-')}.html`
   document.title = `${book.title} — Dostoevsky`
   document.querySelector('.current-book')!.textContent = book.shortTitle
   document.querySelector('.contents nav')!.innerHTML = headings.map(renderContentsLink).join('')
