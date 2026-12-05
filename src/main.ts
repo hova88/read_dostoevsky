@@ -48,6 +48,7 @@ const chineseCrime: Book = {
   id: 'crime-zh',
   title: '罪与罚',
   shortTitle: '罪与罚',
+  audio: { timeline: './audio/crime-zh.timeline.json', reader: '中文朗读 · 汝龙译本' },
   year: '1866',
   load: async () => (await import('../books/crime_and_punishment_zh.md?raw')).default,
 }
@@ -99,6 +100,8 @@ const audio = player.querySelector('audio')!
 const audioToggle = player.querySelector<HTMLButtonElement>('.audio-toggle')!
 const audioAction = player.querySelector<HTMLElement>('.audio-action')!
 const audioTime = player.querySelector<HTMLElement>('.audio-time')!
+let sentenceElements: HTMLElement[] = []
+let audioReady = false
 let timeline: Timing[] = []
 let trackTimelines: Timing[][] = []
 let audioTracks: AudioTrack[] = []
@@ -141,6 +144,10 @@ void openBook(activeBook)
 async function openBook(book: Book, chapter?: number) {
   const version = ++opening
   restoring = true
+  saveAudioPosition()
+  audioReady = false
+  audio.onloadedmetadata = null
+  resumeAfterHover = false
   audio.pause()
   player.setAttribute('aria-hidden', 'true')
   activeBook = book
@@ -171,7 +178,7 @@ async function openBook(book: Book, chapter?: number) {
         <p class="byline">${escapeHtml(author)}</p>
         <span class="opening-rule" aria-hidden="true"></span>
       </header>
-      <div class="book-body">${renderBlocks(blocks, Boolean(book.audio))}</div>
+      <div class="book-body">${renderBlocks(blocks, Boolean(book.audio), zh)}</div>
       <footer class="book-end"><span>${zh ? '完' : 'End'}</span></footer>
     </article>`
 
@@ -233,18 +240,20 @@ function renderContentsLink(block: Extract<Block, { type: 'heading' }>) {
   return `<a class="level-${block.level}" href="#${block.id}">${escapeHtml(block.text)}</a>`
 }
 
-function renderBlocks(blocks: Block[], synchronized: boolean) {
+function renderBlocks(blocks: Block[], synchronized: boolean, chinese: boolean) {
   let sentenceIndex = 0
   return blocks.map((block) => {
     if (block.type !== 'paragraph') return `<h${block.level} id="${block.id}">${escapeHtml(block.text)}</h${block.level}>`
     const text = synchronized
-      ? splitSentences(block.text).map((sentence) => `<span class="sentence" data-sentence="${sentenceIndex++}">${escapeHtml(sentence)}</span>`).join(' ')
+      ? splitSentences(block.text, chinese).map((sentence) => `<span class="sentence" data-sentence="${sentenceIndex++}">${escapeHtml(sentence)}</span>`).join(chinese ? '' : ' ')
       : escapeHtml(block.text)
     return `<p class="${block.note ? 'note' : ''}">${text}</p>`
   }).join('')
 }
 
-function splitSentences(value: string) {
+function splitSentences(value: string, chinese: boolean) {
+  if (chinese) return value.match(/[^。！？…]+(?:[。！？…]+[”’」』】）]*)?|[。！？…]+[”’」』】）]*/gu) ?? []
+
   const parts = value.split(/([.!?]+["'”’)]*)\s+(?=[A-Z“‘"'])/)
   const sentences = []
   for (let index = 0; index < parts.length; index += 2) {
@@ -282,12 +291,13 @@ async function prepareAudio(book: Book, version: number) {
   audio.pause()
   audio.removeAttribute('src')
   audio.load()
+  sentenceElements = []
   timeline = []
   trackTimelines = []
   audioTracks = []
   activeTrack = 0
   activeSentence = null
-  player.setAttribute('aria-hidden', String(!book.audio))
+  player.setAttribute('aria-hidden', 'true')
   if (!book.audio) return
 
   player.querySelector('.audio-reader')!.textContent = book.audio.reader
@@ -301,6 +311,7 @@ async function prepareAudio(book: Book, version: number) {
     if (!audioTracks.length) throw new Error('Timeline has no audio tracks')
     trackTimelines = audioTracks.map((_, track) => timeline.filter((timing) => (timing.track ?? 0) === track))
     bindSentenceInteraction()
+    player.setAttribute('aria-hidden', 'false')
     const saved = parseAudioPosition(localStorage.getItem(`audio:${book.id}`))
     loadAudioTrack(Math.min(saved.track, audioTracks.length - 1), saved.time)
   } catch (error) {
@@ -311,12 +322,17 @@ async function prepareAudio(book: Book, version: number) {
 }
 
 function bindSentenceInteraction() {
-  document.querySelectorAll<HTMLElement>('[data-sentence]').forEach((sentence) => {
+  const bySentence = new Map(timeline.map((timing) => [timing.i, timing]))
+  sentenceElements = Array.from(shell.querySelectorAll<HTMLElement>('[data-sentence]'))
+  sentenceElements.forEach((sentence) => {
+    const timing = bySentence.get(Number(sentence.dataset.sentence))
+    if (!timing) {
+      sentence.classList.remove('sentence')
+      return
+    }
     sentence.addEventListener('click', () => {
-      const timing = timeline[Number(sentence.dataset.sentence)]
-      if (!timing) return
       const track = timing.track ?? 0
-      if (track === activeTrack) {
+      if (track === activeTrack && audioReady) {
         audio.currentTime = timing.start
         void audio.play()
       } else {
@@ -344,8 +360,10 @@ function toggleAudio() {
 function updateAudioState() {
   const playing = !audio.paused && !audio.ended
   player.classList.toggle('is-playing', playing)
-  audioToggle.setAttribute('aria-label', playing ? 'Pause audiobook' : 'Play audiobook')
-  audioAction.textContent = playing ? 'Pause' : audio.currentTime ? 'Resume' : 'Listen'
+  const zh = activeBook === chineseCrime
+  audioToggle.setAttribute('aria-label', zh ? (playing ? '暂停朗读' : '播放朗读') : (playing ? 'Pause audiobook' : 'Play audiobook'))
+  audioAction.textContent = playing ? (zh ? '暂停' : 'Pause')
+    : audio.currentTime ? (zh ? '继续' : 'Resume') : (zh ? '朗读' : 'Listen')
   cancelAnimationFrame(audioFrame)
   updateAudioPosition()
 }
@@ -353,15 +371,15 @@ function updateAudioState() {
 function updateAudioPosition() {
   const timings = trackTimelines[activeTrack] ?? []
   if (!timings.length) return
-  if (audio.currentTime < timings[0].start) {
+  const timing = timings[findTiming(audio.currentTime, timings)]
+  if (audio.currentTime < timing.start || (activeBook === chineseCrime && audio.currentTime >= timing.end)) {
     activeSentence?.classList.remove('is-speaking')
     activeSentence = null
     updateAudioTime()
     if (!audio.paused) audioFrame = requestAnimationFrame(updateAudioPosition)
     return
   }
-  const timing = timings[findTiming(audio.currentTime, timings)]
-  const sentence = document.querySelector<HTMLElement>(`[data-sentence="${timing.i}"]`)
+  const sentence = sentenceElements[timing.i]
   const ratio = Math.max(0, Math.min(1, (audio.currentTime - timing.start) / (timing.end - timing.start)))
 
   if (sentence !== activeSentence) {
@@ -400,7 +418,7 @@ function suspendAudioFollow() {
 }
 
 function saveAudioPosition() {
-  if (activeBook.audio && Number.isFinite(audio.currentTime)) {
+  if (audioReady && activeBook.audio && Number.isFinite(audio.currentTime)) {
     localStorage.setItem(`audio:${activeBook.id}`, JSON.stringify({ track: activeTrack, time: audio.currentTime }))
   }
 }
@@ -409,12 +427,15 @@ function loadAudioTrack(track: number, time = 0, autoplay = false) {
   const source = audioTracks[track]
   if (!source) return
   activeTrack = track
+  audioReady = false
   audio.src = source.file
-  audio.addEventListener('loadedmetadata', () => {
+  audio.onloadedmetadata = () => {
+    audio.onloadedmetadata = null
+    audioReady = true
     audio.currentTime = Math.min(time, audio.duration || time)
     updateAudioState()
     if (autoplay) void audio.play()
-  }, { once: true })
+  }
   audio.load()
 }
 

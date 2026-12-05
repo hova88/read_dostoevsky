@@ -44,3 +44,9 @@ The 40 source sections map to the novel's chapters; the final section contains b
 The 96 source sections map one-to-one to the novel's 96 chapters. Files in `brothers/` transcode each source section to mono Opus at 20 kbit/s in an MP4 container. `brothers.timeline.json` contains sentence indices, track numbers, timing facts, and text-match scores only.
 
 Both novel timelines are generated with `scripts/build_librivox_audio.py`. The script uses local Whisper word timestamps as alignment anchors against the exact Markdown edition, caches the unpublished transcript locally, and publishes no transcript text.
+
+## 罪与罚 · Chinese edition
+
+The site owner supplied the 23 recordings labeled “【读书】罪与罚 (共41章) 汝龙译” and confirmed permission to publish them on this site. They follow Ru Long’s translation across all 41 chapters. Track filenames in `crime-zh/` identify the first and last chapters in the supplied recording. The files use mono Opus at 20 kbit/s in MP4 containers.
+
+The timeline in `crime-zh.timeline.json` uses character timestamps from the local sherpa-onnx Chinese Zipformer CTC model (2025-07-16), aligned to the Chinese reader text with `scripts/align_chinese_audio.py`. Only matched passages receive interactive cues. The cast list and endnotes have no corresponding recordings.
