@@ -371,7 +371,7 @@ async function playWhenBuffered() {
       updateAudioState()
       await new Promise<void>((resolve) => {
         // Some browsers limit preloading while paused. Eventually defer to native buffering.
-        const timer = window.setTimeout(finish, 20000)
+        const timer = window.setTimeout(finish, 40000)
         function finish() {
           clearTimeout(timer)
           for (const event of ['progress', 'seeked', 'canplay']) element.removeEventListener(event, check)
