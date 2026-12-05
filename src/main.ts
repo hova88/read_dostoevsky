@@ -48,7 +48,7 @@ const chineseCrime: Book = {
   id: 'crime-zh',
   title: '罪与罚',
   shortTitle: '罪与罚',
-  audio: { timeline: './audio/crime-zh.timeline.json?v=opus16', reader: '中文朗读 · 汝龙译本' },
+  audio: { timeline: './audio/crime-zh.timeline.json?v=clean20', reader: '中文朗读 · 汝龙译本' },
   year: '1866',
   load: async () => (await import('../books/crime_and_punishment_zh.md?raw')).default,
 }
@@ -108,6 +108,7 @@ let trackTimelines: Timing[][] = []
 let audioTracks: AudioTrack[] = []
 let activeTrack = 0
 let activeSentence: HTMLElement | null = null
+let bufferWait: AbortController | null = null
 let audioFrame = 0
 let suppressFollowUntil = 0
 
@@ -142,6 +143,7 @@ void openBook(activeBook)
 async function openBook(book: Book, chapter?: number) {
   const version = ++opening
   restoring = true
+  bufferWait?.abort()
   saveAudioPosition()
   audioReady = false
   audio.onloadedmetadata = null
@@ -331,8 +333,9 @@ function bindSentenceInteraction() {
     sentence.addEventListener('click', () => {
       const track = timing.track ?? 0
       if (track === activeTrack && audioReady) {
+        if (activeBook === chineseCrime) audio.pause()
         audio.currentTime = timing.start
-        void audio.play()
+        void playWhenBuffered().catch(updateAudioState)
       } else {
         loadAudioTrack(track, timing.start, true)
       }
@@ -341,8 +344,53 @@ function bindSentenceInteraction() {
 }
 
 function toggleAudio() {
-  if (audio.paused) void audio.play()
+  if (bufferWait) {
+    bufferWait.abort()
+    updateAudioState()
+  } else if (audio.paused) void playWhenBuffered().catch(updateAudioState)
   else audio.pause()
+}
+
+async function playWhenBuffered() {
+  bufferWait?.abort()
+  const element = audio
+  if (activeBook === chineseCrime) {
+    element.preload = 'auto'
+    const bufferedEnough = () => {
+      if (!audioReady || element.seeking) return false
+      const time = element.currentTime
+      const target = Math.min(time + 8, element.duration - .05)
+      for (let i = 0; i < element.buffered.length; i++) {
+        if (element.buffered.start(i) <= time + .05 && element.buffered.end(i) >= target) return true
+      }
+      return false
+    }
+    if (!bufferedEnough()) {
+      const wait = new AbortController()
+      bufferWait = wait
+      updateAudioState()
+      await new Promise<void>((resolve) => {
+        // Some browsers limit preloading while paused. Eventually defer to native buffering.
+        const timer = window.setTimeout(finish, 20000)
+        function finish() {
+          clearTimeout(timer)
+          for (const event of ['progress', 'seeked', 'canplay']) element.removeEventListener(event, check)
+          element.removeEventListener('error', finish)
+          wait.signal.removeEventListener('abort', finish)
+          if (bufferWait === wait) bufferWait = null
+          resolve()
+        }
+        function check() {
+          if (bufferedEnough()) finish()
+        }
+        wait.signal.addEventListener('abort', finish)
+        element.addEventListener('error', finish)
+        for (const event of ['progress', 'seeked', 'canplay']) element.addEventListener(event, check)
+      })
+      if (wait.signal.aborted) return
+    }
+  }
+  await element.play()
 }
 
 function updateAudioState() {
@@ -353,6 +401,10 @@ function updateAudioState() {
   updateAudioTime()
   audioAction.textContent = playing ? (zh ? '暂停' : 'Pause')
     : audio.currentTime ? (zh ? '继续' : 'Resume') : (zh ? '朗读' : 'Listen')
+  if (bufferWait) {
+    audioAction.textContent = '缓冲中…'
+    audioToggle.setAttribute('aria-label', '取消缓冲')
+  }
   cancelAnimationFrame(audioFrame)
   updateAudioPosition()
 }
@@ -453,6 +505,7 @@ function replacePlayerAudio(replacement: HTMLAudioElement) {
 function loadAudioTrack(track: number, time = 0, autoplay = false) {
   const source = audioTracks[track]
   if (!source) return
+  bufferWait?.abort()
   audioReady = false
   audio.onloadedmetadata = null
   const previous = audio
@@ -462,31 +515,33 @@ function loadAudioTrack(track: number, time = 0, autoplay = false) {
     replacePlayerAudio(prepared)
   } else {
     discardNextAudio()
-    audio.preload = autoplay ? 'auto' : 'metadata'
+    audio.preload = autoplay || activeBook === chineseCrime ? 'auto' : 'metadata'
     audio.src = source.file
   }
   activeTrack = track
-  const start = () => {
+  const requestPlay = () => {
+    const version = opening
+    void playWhenBuffered().catch((error: DOMException) => {
+      if (version !== opening || activeTrack !== track) return
+      // Some mobile browsers grant playback only to the element the reader started.
+      if (error.name === 'NotAllowedError' && prepared && audio === prepared) {
+        replacePlayerAudio(previous)
+        loadAudioTrack(track, time, true)
+      } else {
+        updateAudioState()
+      }
+    })
+  }
+  const ready = () => {
     audio.onloadedmetadata = null
     audioReady = true
     if (time > 0) audio.currentTime = Math.min(time, audio.duration || time)
     updateAudioState()
-    if (autoplay) {
-      const version = opening
-      void audio.play().catch((error: DOMException) => {
-        if (version !== opening || activeTrack !== track) return
-        // Some mobile browsers grant playback only to the element the reader started.
-        if (error.name === 'NotAllowedError' && prepared && audio === prepared) {
-          replacePlayerAudio(previous)
-          loadAudioTrack(track, time, true)
-        } else {
-          updateAudioState()
-        }
-      })
-    }
+    if (autoplay && activeBook !== chineseCrime) requestPlay()
   }
-  if (prepared && audio.readyState >= HTMLMediaElement.HAVE_METADATA) start()
-  else audio.onloadedmetadata = start
+  if (prepared && audio.readyState >= HTMLMediaElement.HAVE_METADATA) ready()
+  else audio.onloadedmetadata = ready
+  if (autoplay && activeBook === chineseCrime) requestPlay()
 }
 
 function advanceAudioTrack() {

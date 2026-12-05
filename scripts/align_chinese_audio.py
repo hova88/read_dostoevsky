@@ -84,13 +84,16 @@ def main():
     tracks, timings = [], []
     for first, last, stem, cache in sorted(sections):
         source = args.input / (stem + '.m4a')
-        media = destination / (stem + '.voice.webm')
+        media = destination / (stem + '.clean.webm')
         temporary = media.with_suffix('.tmp.webm')
         if not media.exists() or media.stat().st_mtime < source.stat().st_mtime:
+            # At 24 kHz afftdn delays the signal by 600 samples. Pad and trim to keep cue times.
+            filters = ('aformat=sample_rates=24000:channel_layouts=mono,highpass=f=60,'
+                       'apad=pad_len=600,afftdn=nr=16:nf=-50:gs=6,atrim=start_sample=600,asetpts=PTS-STARTPTS')
             subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(source), '-map', '0:a:0',
-                            '-map_metadata', '-1', '-ac', '1', '-ar', '24000', '-c:a', 'libopus',
+                            '-map_metadata', '-1', '-af', filters, '-c:a', 'libopus',
                             '-application', 'lowdelay', '-frame_duration', '20', '-vbr', 'on',
-                            '-compression_level', '10', '-b:a', '16k', '-cluster_time_limit', '4000',
+                            '-compression_level', '10', '-b:a', '20k', '-cluster_time_limit', '4000',
                             '-cues_to_front', '1', str(temporary)], check=True)
             temporary.replace(media)
         duration = float(subprocess.check_output(['ffprobe', '-v', 'error', '-show_entries',
