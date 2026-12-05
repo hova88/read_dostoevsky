@@ -113,3 +113,7 @@ h1 { max-width: 12ch; margin: 24px 0 28px; overflow-wrap: break-word; font-size:
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition-duration: 0s !important; }
 }
+
+.reading-tools { justify-self: end; display: flex; align-items: center; gap: 18px; }
+.edition-button { padding: 8px 0; border: 0; background: transparent; color: var(--ink); font: 500 13px/1 var(--sans); cursor: pointer; }
+.book:lang(zh-CN) .book-body { font-family: 'Songti SC', 'Noto Serif CJK SC', 'SimSun', serif; line-height: 1.85; }

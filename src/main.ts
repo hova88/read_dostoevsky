@@ -44,6 +44,15 @@ const books: Book[] = [
   },
 ]
 
+const chineseCrime: Book = {
+  id: 'crime-zh',
+  title: '罪与罚',
+  shortTitle: '罪与罚',
+  year: '1866',
+  load: async () => (await import('../books/crime_and_punishment_zh.md?raw')).default,
+}
+const englishCrime = books.find((book) => book.id === 'crime')!
+
 const app = document.querySelector<HTMLDivElement>('#app')!
 let activeBook = getRequestedBook()
 
@@ -52,14 +61,15 @@ app.innerHTML = `
   <header class="topbar">
     <button class="wordmark" type="button" aria-label="Choose a book">Dostoevsky</button>
     <p class="current-book" aria-live="polite"></p>
-    <button class="contents-button" type="button" aria-expanded="false" aria-controls="contents">Contents</button>
+    <div class="reading-tools"><button class="edition-button" type="button" hidden></button>
+    <button class="contents-button" type="button" aria-expanded="false" aria-controls="contents">Contents</button></div>
   </header>
   <aside class="library" aria-hidden="true">
     <button class="scrim" type="button" aria-label="Close library"></button>
     <div class="library-panel">
       <p class="eyebrow">The novels</p>
       <nav aria-label="Books">${books.map(renderBookLink).join('')}</nav>
-      <p class="library-note">Four works · English editions${import.meta.env.PROD ? ' · <a class="book-guide">About this book</a>' : ''}</p>
+      <p class="library-note">Four works${import.meta.env.PROD ? ' · <a class="book-guide">About this book</a>' : ''}</p>
     </div>
   </aside>
   <aside class="contents" id="contents" aria-hidden="true">
@@ -98,6 +108,16 @@ let audioFrame = 0
 let resumeAfterHover = false
 let suppressFollowUntil = 0
 
+const editionButton = document.querySelector<HTMLButtonElement>('.edition-button')!
+editionButton.addEventListener('click', () => {
+  const next = activeBook === chineseCrime ? englishCrime : chineseCrime
+  const chapters = Array.from(shell.querySelectorAll('h3'))
+  const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0
+  const margin = chapters.length ? parseFloat(getComputedStyle(chapters[0]).scrollMarginTop) || 0 : 0
+  const chapter = chapters.filter((heading) => heading.getBoundingClientRect().top <= padding + margin + 1).length - 1
+  localStorage.setItem('crime-edition', next.id)
+  void openBook(next, chapter)
+})
 document.querySelector('.wordmark')!.addEventListener('click', () => togglePanel(library))
 document.querySelector('.contents-button')!.addEventListener('click', () => togglePanel(contents))
 document.querySelectorAll('.scrim').forEach((button) => button.addEventListener('click', closePanels))
@@ -114,23 +134,37 @@ audio.addEventListener('pause', updateAudioState)
 audio.addEventListener('ended', advanceAudioTrack)
 audio.addEventListener('timeupdate', saveAudioPosition)
 
+let opening = 0
+let restoring = false
 void openBook(activeBook)
 
-async function openBook(book: Book) {
+async function openBook(book: Book, chapter?: number) {
+  const version = ++opening
+  restoring = true
+  audio.pause()
+  player.setAttribute('aria-hidden', 'true')
   activeBook = book
   shell.innerHTML = '<p class="loading">Opening the book…</p>'
   closePanels()
   const markdown = await book.load()
+  if (version !== opening) return
+  const zh = book === chineseCrime
+  const libraryBook = zh ? englishCrime : book
+  editionButton.hidden = libraryBook !== englishCrime
+  editionButton.textContent = zh ? 'English' : '中文'
+  editionButton.lang = zh ? 'en' : 'zh-CN'
+  document.querySelector('.contents-button')!.textContent = zh ? '目录' : 'Contents'
+  contents.querySelector('.eyebrow')!.textContent = zh ? '目录' : 'Contents'
   const { author, blocks } = parseMarkdown(markdown)
   const headings = blocks.filter((block): block is Extract<Block, { type: 'heading' }> => block.type === 'heading')
 
   const guide = document.querySelector<HTMLAnchorElement>('.book-guide')
-  if (guide) guide.href = `./${book.title.toLowerCase().replace(/ /g, '-')}.html`
+  if (guide) guide.href = `./${libraryBook.title.toLowerCase().replace(/ /g, '-')}.html`
   document.title = `${book.title} — Dostoevsky`
   document.querySelector('.current-book')!.textContent = book.shortTitle
   document.querySelector('.contents nav')!.innerHTML = headings.map(renderContentsLink).join('')
   shell.innerHTML = `
-    <article class="book">
+    <article class="book" lang="${zh ? 'zh-CN' : 'en'}">
       <header class="book-header">
         <p class="book-year">${book.year}</p>
         <h1>${escapeHtml(book.title)}</h1>
@@ -138,14 +172,21 @@ async function openBook(book: Book) {
         <span class="opening-rule" aria-hidden="true"></span>
       </header>
       <div class="book-body">${renderBlocks(blocks, Boolean(book.audio))}</div>
-      <footer class="book-end"><span>End</span></footer>
+      <footer class="book-end"><span>${zh ? '完' : 'End'}</span></footer>
     </article>`
 
   document.querySelectorAll<HTMLAnchorElement>('.contents a').forEach((link) => link.addEventListener('click', closePanels))
-  document.querySelectorAll('[data-book]').forEach((item) => item.classList.toggle('is-active', (item as HTMLElement).dataset.book === book.id))
+  document.querySelectorAll('[data-book]').forEach((item) => item.classList.toggle('is-active', (item as HTMLElement).dataset.book === libraryBook.id))
   history.replaceState(null, '', `#${book.id}`)
-  await prepareAudio(book)
-  requestAnimationFrame(() => restorePosition(book.id))
+  await prepareAudio(book, version)
+  requestAnimationFrame(() => {
+    if (version !== opening) return
+    restoring = false
+    if (chapter === undefined) restorePosition(book.id)
+    else if (chapter < 0) scrollTo({ top: 0, behavior: 'instant' })
+    else shell.querySelectorAll('h3')[chapter]?.scrollIntoView({ behavior: 'instant' })
+    updateProgress()
+  })
 }
 
 function parseMarkdown(markdown: string) {
@@ -214,7 +255,8 @@ function splitSentences(value: string) {
 }
 
 function selectBook(id: string) {
-  const book = books.find((item) => item.id === id)
+  const book = id === 'crime' && localStorage.getItem('crime-edition') === chineseCrime.id
+    ? chineseCrime : books.find((item) => item.id === id)
   if (book && book !== activeBook) void openBook(book)
 }
 
@@ -235,7 +277,7 @@ function closePanels() {
   document.querySelector('.contents-button')?.setAttribute('aria-expanded', 'false')
 }
 
-async function prepareAudio(book: Book) {
+async function prepareAudio(book: Book, version: number) {
   cancelAnimationFrame(audioFrame)
   audio.pause()
   audio.removeAttribute('src')
@@ -253,6 +295,7 @@ async function prepareAudio(book: Book) {
     const response = await fetch(book.audio.timeline)
     if (!response.ok) throw new Error(`Timeline request failed: ${response.status}`)
     const data = await response.json() as { sentences: Timing[]; tracks?: AudioTrack[] }
+    if (book !== activeBook || version !== opening) return
     timeline = data.sentences
     audioTracks = data.tracks ?? (book.audio.file ? [{ file: book.audio.file, duration: 0 }] : [])
     if (!audioTracks.length) throw new Error('Timeline has no audio tracks')
@@ -261,6 +304,7 @@ async function prepareAudio(book: Book) {
     const saved = parseAudioPosition(localStorage.getItem(`audio:${book.id}`))
     loadAudioTrack(Math.min(saved.track, audioTracks.length - 1), saved.time)
   } catch (error) {
+    if (version !== opening) return
     console.error(error)
     player.setAttribute('aria-hidden', 'true')
   }
@@ -404,6 +448,7 @@ function formatTime(value: number) {
 }
 
 function updateProgress() {
+  if (restoring) return
   const available = document.documentElement.scrollHeight - innerHeight
   const ratio = available > 0 ? scrollY / available : 0
   progress.style.transform = `scaleX(${ratio})`
@@ -418,6 +463,7 @@ function restorePosition(id: string) {
 }
 
 function getRequestedBook() {
+  if (location.hash === '#crime-zh') return chineseCrime
   return books.find((book) => book.id === location.hash.slice(1)) ?? books[0]
 }
 
