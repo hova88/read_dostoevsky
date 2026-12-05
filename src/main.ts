@@ -108,6 +108,7 @@ const audioAction = player.querySelector<HTMLElement>('.audio-action')!
 const audioTime = player.querySelector<HTMLElement>('.audio-time')!
 let sentenceElements: HTMLElement[] = []
 let audioReady = false
+let pausedByReader = false
 let timeline: Timing[] = []
 let trackTimelines: Timing[][] = []
 let audioTracks: AudioTrack[] = []
@@ -192,6 +193,7 @@ async function openBook(book: Book, chapter?: number) {
   audio.pause()
   player.setAttribute('aria-hidden', 'true')
   cursor.clear()
+  pausedByReader = false
   shell.onclick = null
   activeBook = book
   progress.parentElement!.hidden = book === chineseCrime
@@ -371,19 +373,16 @@ function bindSentenceInteraction() {
   sentenceElements = Array.from(shell.querySelectorAll<HTMLElement>('[data-sentence]'))
   if (activeBook === chineseCrime) {
     cursor.bind(sentenceElements, timeline)
-    const paragraphs = new Map<HTMLElement, Timing>()
-    for (const timing of timeline) {
-      const paragraph = sentenceElements[timing.i]?.parentElement
-      if (paragraph && !paragraphs.has(paragraph)) paragraphs.set(paragraph, timing)
-    }
     shell.onclick = (event) => {
-      const paragraph = event.target instanceof Element ? event.target.closest('p') : null
-      if (!paragraph || window.getSelection()?.toString()) return
-      if (!audio.paused || bufferWait || paragraph === cursor.paragraph) toggleAudio()
-      else {
-        const first = paragraphs.get(paragraph)
-        if (first) seekAudio(first.track ?? 0, first.start, true)
+      if (!(event.target instanceof Element) || window.getSelection()?.toString()) return
+      const span = event.target.closest('[data-sentence]')
+      if (!span) {
+        cursor.playFromWhitespace(event.clientX, event.clientY)
+        return
       }
+      const paragraph = span.parentElement!
+      if (!audio.paused || bufferWait || paragraph === cursor.paragraph) toggleAudio()
+      else cursor.startParagraph(paragraph)
     }
     return
   }
@@ -406,6 +405,7 @@ function bindSentenceInteraction() {
 }
 
 function toggleAudio() {
+  pausedByReader = Boolean(bufferWait) || !audio.paused
   if (bufferWait) {
     bufferWait.abort()
     updateAudioState()
@@ -458,6 +458,8 @@ async function playWhenBuffered() {
 function updateAudioState() {
   const playing = !audio.paused && !audio.ended
   player.classList.toggle('is-playing', playing)
+  cursorButton.classList.toggle('paused-cursor', audioReady && audio.paused && !bufferWait && !audio.ended &&
+    (pausedByReader || audio.currentTime > 0 || audio.played.length > 0))
   const zh = activeBook === chineseCrime
   audioToggle.setAttribute('aria-label', zh ? (playing ? '暂停朗读' : '播放朗读') : (playing ? 'Pause audiobook' : 'Play audiobook'))
   updateAudioTime()

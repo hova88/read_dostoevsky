@@ -135,6 +135,7 @@ h1 { max-width: 12ch; margin: 24px 0 28px; overflow-wrap: break-word; font-size:
   position: absolute; z-index: 4; width: 16px; padding: 0; border: 0; background: transparent;
   transform: translateX(-50%); touch-action: none; cursor: grab;
 }
+.reading-cursor:not(.paused-cursor) { visibility: hidden; }
 .reading-cursor::after {
   content: ''; display: block; width: 2px; height: 100%; margin: auto; background: #9a4d31;
   animation: reading-blink 1.15s steps(1) infinite;

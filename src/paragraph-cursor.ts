@@ -6,6 +6,8 @@ export class ParagraphCursor {
   private drag: { id: number; x: number; y: number; moved: boolean; playing: boolean; origin: Target } | null = null
   private nodes: HTMLElement[] = []
   private cues = new Map<number, Cue>()
+  private paragraphs: HTMLElement[] = []
+  private paragraphCues = new Map<HTMLElement, Cue[]>()
   private readonly mark = document.createRange()
 
   constructor(
@@ -47,6 +49,19 @@ export class ParagraphCursor {
     this.clear()
     this.nodes = nodes
     this.cues = new Map(cues.map(cue => [cue.i, cue]))
+    // Index in reading order; paragraph geometry is read at click time after any reflow.
+    for (const node of nodes) {
+      const cue = this.cues.get(Number(node.dataset.sentence))
+      const paragraph = node.parentElement
+      if (!cue || !paragraph) continue
+      let group = this.paragraphCues.get(paragraph)
+      if (!group) {
+        group = []
+        this.paragraphCues.set(paragraph, group)
+        this.paragraphs.push(paragraph)
+      }
+      group.push(cue)
+    }
   }
 
   clear() {
@@ -56,11 +71,71 @@ export class ParagraphCursor {
     this.target = null
     this.nodes = []
     this.cues.clear()
+    this.paragraphs = []
+    this.paragraphCues.clear()
     CSS.highlights?.delete('spoken-paragraph')
   }
 
   get paragraph() {
     return this.target && this.nodes[this.target.cue.i]?.parentElement
+  }
+
+  startParagraph(paragraph: HTMLElement) {
+    const first = this.paragraphCues.get(paragraph)?.[0]
+    if (first) this.seek(first.track ?? 0, first.start, true)
+  }
+
+  playFromWhitespace(x: number, y: number) {
+    if (!this.paragraphs.length) return
+    let low = 0
+    let high = this.paragraphs.length - 1
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2)
+      if (this.paragraphs[mid].getBoundingClientRect().bottom < y) low = mid + 1
+      else high = mid
+    }
+    let paragraph = this.paragraphs[low]
+    const previous = this.paragraphs[low - 1]
+    if (previous && paragraph.getBoundingClientRect().top - y > y - previous.getBoundingClientRect().bottom) {
+      paragraph = previous
+    }
+
+    // Project the click onto the closest spoken text fragment in this paragraph.
+    const range = document.createRange()
+    let nearest: { cue: Cue; rect: DOMRect; distance: number } | undefined
+    for (const cue of this.paragraphCues.get(paragraph)!) {
+      range.selectNodeContents(this.nodes[cue.i])
+      for (const rect of range.getClientRects()) {
+        const dx = Math.max(rect.left - x, 0, x - rect.right)
+        const dy = Math.max(rect.top - y, 0, y - rect.bottom)
+        // Choose the closest line first, then the closest horizontal position on it.
+        if (!nearest || dy < nearest.distance || (dy === nearest.distance &&
+          dx < Math.max(nearest.rect.left - x, 0, x - nearest.rect.right))) {
+          nearest = { cue, rect, distance: dy }
+        }
+      }
+    }
+    if (!nearest) return
+    const { cue, rect } = nearest
+    const node = this.nodes[cue.i].firstChild!
+    const length = node.textContent!.length
+    const lineY = (rect.top + rect.bottom) / 2
+    low = 0
+    high = length
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2)
+      range.setStart(node, mid)
+      range.setEnd(node, mid + 1)
+      const char = range.getBoundingClientRect()
+      if (char.bottom < lineY || (char.top <= lineY && (char.left + char.right) / 2 < x)) low = mid + 1
+      else high = mid
+    }
+    this.seek(cue.track ?? 0, this.timeAt(cue, low), true)
+  }
+
+  private timeAt(cue: Cue, offset: number) {
+    const length = this.nodes[cue.i].textContent!.length
+    return cue.start + (cue.end - cue.start) * offset / Math.max(1, length)
   }
 
   show(cue: Cue, time: number, follow: boolean) {
@@ -118,8 +193,6 @@ export class ParagraphCursor {
       return
     }
     const target = this.target!
-    const length = this.nodes[target.cue.i].textContent!.length
-    const time = target.cue.start + (target.cue.end - target.cue.start) * target.offset / Math.max(1, length)
-    this.seek(target.cue.track ?? 0, time, drag.playing)
+    this.seek(target.cue.track ?? 0, this.timeAt(target.cue, target.offset), drag.playing)
   }
 }
