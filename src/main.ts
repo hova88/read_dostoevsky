@@ -137,6 +137,7 @@ reveal.addEventListener('pointerenter', event => {
 reveal.addEventListener('click', expandPlayer)
 player.addEventListener('pointermove', scheduleCollapse)
 player.addEventListener('change', scheduleCollapse)
+player.addEventListener('focusin', scheduleCollapse)
 player.addEventListener('focusout', () => queueMicrotask(scheduleCollapse))
 document.addEventListener('pointerdown', event => {
   keyboardFocus = false
