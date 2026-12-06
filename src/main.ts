@@ -85,6 +85,8 @@ app.innerHTML = `
   <button type="button" class="reading-cursor" hidden title="单击暂停或继续，拖动调整朗读位置" aria-label="朗读光标，左右方向键调整进度"></button>
   <div class="audio-player" aria-hidden="true">
     <audio preload="metadata"></audio>
+    <button class="audio-reveal" type="button" aria-label="Audio controls" aria-expanded="false" aria-controls="audio-controls"><span aria-hidden="true"></span></button>
+    <div class="audio-controls" id="audio-controls" hidden>
     <button class="audio-toggle" type="button" aria-label="Play audiobook">
       <span class="audio-icon" aria-hidden="true"></span><span class="audio-action">Listen</span>
     </button>
@@ -93,6 +95,7 @@ app.innerHTML = `
       ${[.75, 1, 1.25, 1.5, 1.75, 2].map(rate => `<option value="${rate}">${rate}×</option>`).join('')}
     </select>
     <span class="audio-time">0:00</span>
+    </div>
   </div>
 `
 
@@ -101,6 +104,53 @@ const contents = document.querySelector<HTMLElement>('.contents')!
 const shell = document.querySelector<HTMLElement>('.reading-shell')!
 const progress = document.querySelector<HTMLElement>('.progress span')!
 const player = document.querySelector<HTMLElement>('.audio-player')!
+const reveal = player.querySelector<HTMLButtonElement>('.audio-reveal')!
+const controls = player.querySelector<HTMLElement>('.audio-controls')!
+let collapseTimer = 0
+let keyboardFocus = false
+
+function collapsePlayer() {
+  clearTimeout(collapseTimer)
+  if (controls.contains(document.activeElement)) reveal.focus({ preventScroll: true })
+  controls.hidden = true
+  reveal.setAttribute('aria-expanded', 'false')
+}
+
+function scheduleCollapse() {
+  clearTimeout(collapseTimer)
+  if (controls.hidden || (keyboardFocus && player.contains(document.activeElement))) return
+  collapseTimer = window.setTimeout(() => {
+    if (CSS.supports('selector(select:open)') && controls.querySelector('select:open')) scheduleCollapse()
+    else collapsePlayer()
+  }, 3500)
+}
+
+function expandPlayer() {
+  controls.hidden = false
+  reveal.setAttribute('aria-expanded', 'true')
+  scheduleCollapse()
+}
+
+reveal.addEventListener('pointerenter', event => {
+  if (event.pointerType === 'mouse') expandPlayer()
+})
+reveal.addEventListener('click', expandPlayer)
+player.addEventListener('pointermove', scheduleCollapse)
+player.addEventListener('change', scheduleCollapse)
+player.addEventListener('focusout', () => queueMicrotask(scheduleCollapse))
+document.addEventListener('pointerdown', event => {
+  keyboardFocus = false
+  if (player.contains(event.target as Node)) scheduleCollapse()
+  else if (!controls.hidden) collapsePlayer()
+}, true)
+document.addEventListener('keydown', event => {
+  keyboardFocus = true
+  if (!player.contains(document.activeElement)) return
+  if (event.key === 'Escape') collapsePlayer()
+  else if (event.key === 'Tab' && document.activeElement === reveal && !event.shiftKey) expandPlayer()
+  else clearTimeout(collapseTimer)
+}, true)
+
 let audio = player.querySelector('audio')!
 let nextAudio: HTMLAudioElement | null = null
 const audioToggle = player.querySelector<HTMLButtonElement>('.audio-toggle')!
@@ -196,6 +246,8 @@ async function openBook(book: Book, chapter?: number) {
   pausedByReader = false
   shell.onclick = null
   activeBook = book
+  collapsePlayer()
+  reveal.setAttribute('aria-label', book === chineseCrime ? '朗读控制' : 'Audio controls')
   progress.parentElement!.hidden = book === chineseCrime
   speed.setAttribute('aria-label', book === chineseCrime ? '播放速度' : 'Playback speed')
   shell.innerHTML = '<p class="loading">Opening the book…</p>'
