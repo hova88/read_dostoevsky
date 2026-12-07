@@ -1,4 +1,5 @@
 import './style.css'
+import { attachCompanion } from './crime-companion'
 import { ParagraphCursor } from './paragraph-cursor'
 
 type Book = {
@@ -63,7 +64,7 @@ app.innerHTML = `
   <header class="topbar">
     <button class="wordmark" type="button" aria-label="Choose a book">Dostoevsky</button>
     <p class="current-book" aria-live="polite"></p>
-    <div class="reading-tools"><button class="edition-button" type="button" hidden></button>
+    <div class="reading-tools"><div class="companion-tools" hidden><button type="button" data-notes>批注</button><button type="button" data-cast>人物</button></div><button class="edition-button" type="button" hidden></button>
     <button class="contents-button" type="button" aria-expanded="false" aria-controls="contents">Contents</button></div>
   </header>
   <aside class="library" aria-hidden="true">
@@ -229,11 +230,25 @@ window.addEventListener('touchstart', suspendAudioFollow, { passive: true })
 audioToggle.addEventListener('click', toggleAudio)
 attachAudioEvents(audio)
 
+document.addEventListener('keydown', event => {
+  if (event.code !== 'Space' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      event.isComposing || activeBook !== chineseCrime || player.getAttribute('aria-hidden') === 'true' ||
+      document.body.classList.contains('panel-open') || document.querySelector('dialog[open]')) return
+  const target = event.target
+  if (target instanceof HTMLElement && (target.isContentEditable || target.closest('button,input,textarea,select,a[href],[role="button"]'))) return
+  event.preventDefault()
+  if (!event.repeat) {
+    if (audioReady || bufferWait) toggleAudio()
+  }
+})
+let detachCompanion: (() => void) | undefined
 let opening = 0
 let restoring = false
 void openBook(activeBook)
 
 async function openBook(book: Book, chapter?: number) {
+  detachCompanion?.()
+  detachCompanion = undefined
   const version = ++opening
   restoring = true
   bufferWait?.abort()
@@ -251,6 +266,13 @@ async function openBook(book: Book, chapter?: number) {
   reveal.setAttribute('aria-label', book === chineseCrime ? '朗读控制' : 'Audio controls')
   progress.parentElement!.hidden = book === chineseCrime
   speed.setAttribute('aria-label', book === chineseCrime ? '播放速度' : 'Playback speed')
+  if (book === chineseCrime) {
+    audioToggle.setAttribute('aria-keyshortcuts', 'Space')
+    audioToggle.title = '空格：播放或暂停'
+  } else {
+    audioToggle.removeAttribute('aria-keyshortcuts')
+    audioToggle.removeAttribute('title')
+  }
   shell.innerHTML = '<p class="loading">Opening the book…</p>'
   closePanels()
   const markdown = await book.load()
@@ -285,6 +307,7 @@ async function openBook(book: Book, chapter?: number) {
   document.querySelectorAll<HTMLAnchorElement>('.contents a').forEach((link) => link.addEventListener('click', closePanels))
   document.querySelectorAll('[data-book]').forEach((item) => item.classList.toggle('is-active', (item as HTMLElement).dataset.book === libraryBook.id))
   history.replaceState(null, '', `#${book.id}`)
+  if (zh) detachCompanion = attachCompanion(shell, () => { if (!audio.paused || bufferWait) toggleAudio() })
   await prepareAudio(book, version)
   requestAnimationFrame(() => {
     if (version !== opening) return
