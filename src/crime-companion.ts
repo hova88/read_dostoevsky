@@ -1,5 +1,6 @@
 import { cast, mentions, relations } from './crime-cast'
 import './crime-companion.css'
+import { mapMarkup, layoutMap } from './crime-map'
 
 type Anchor = { first: number; start: number; last: number; end: number; quote: string }
 type Note = Anchor & { id: string; body: string }
@@ -70,7 +71,7 @@ export function attachCompanion(shell: HTMLElement, pause: () => void) {
   }
 
   function castIndex() {
-    open('人物关系', `<div class="cast-grid">${cast.map((p,i) => `<button data-person="${i}"><img src="./portraits/${i}.webp" alt=""><span>${p.names[1] || p.name}</span></button>`).join('')}</div>`, 'cast')
+    open('人物关系', `<button type="button" class="companion-link" data-index>查看全部人物</button><div class="cast-grid">${cast.map((p,i) => `<button data-person="${i}"><img src="./portraits/${i}.webp" alt=""><span>${p.names[1] || p.name}</span></button>`).join('')}</div>`, 'cast')
   }
   function person(id: number) {
     const p = cast[id]
@@ -86,7 +87,10 @@ export function attachCompanion(shell: HTMLElement, pause: () => void) {
     const button = event.target instanceof Element && event.target.closest<HTMLElement>('button')
     if (!button) return
     if (button.dataset.person !== undefined) person(Number(button.dataset.person))
-    if (button.hasAttribute('data-index')) castIndex()
+    if (button.hasAttribute('data-index')) {
+      open('全书人物关系图', mapMarkup(), 'map')
+      layoutMap(dialog)
+    }
     if (button.dataset.note) {
       const note = notes.find(n => n.id === button.dataset.note)
       if (note) editor(note, note)
