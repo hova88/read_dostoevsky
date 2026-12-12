@@ -1,0 +1,138 @@
+/* A margin note on wide pages; one shared transport and cast strip on phones. */
+.reading-stage { display: contents; }
+.stage-enable, .reading-stage button {
+  appearance: none;
+  cursor: pointer;
+  background: none;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  font: inherit;
+}
+.stage-enable { font: 500 12px var(--sans); color: var(--accent); min-height: 26px; }
+.crime .audio-player.with-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'place' 'cast' 'controls';
+  gap: 0;
+  align-items: center;
+  right: max(22px, (100vw - 1370px)/4);
+  bottom: max(32px, 7vh);
+  width: clamp(218px, (100vw - 776px)/2, 306px);
+  color: var(--ink);
+  background: var(--paper);
+  border-block: 1px solid var(--line);
+}
+.crime .with-stage .audio-reveal, .with-stage .audio-reader, .with-stage .stage-enable { display: none; }
+.crime .scene-only.with-stage .audio-controls:not([hidden]),
+.scene-only .audio-controls > :not(.stage-enable) { display: none; }
+.reading-stage header {
+  grid-area: place; display: flex; flex-wrap: wrap; align-items: center;
+  min-width: 0; padding: 12px 0 2px; gap: 0 8px;
+}
+.stage-location, .stage-voice {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+}
+.stage-location { flex: 1; font: 18px/1.45 var(--display); }
+.stage-location:lang(zh) { font-size: 16px; }
+.stage-location svg { color: var(--secondary); flex: none; }
+.stage-voice { order: 1; width: 100%; color: var(--accent); font: 13px/1.6 var(--sans); }
+[data-voice="narrator"] .stage-voice, [data-voice="x"] .stage-voice { color: var(--secondary); }
+.stage-voice i, .stage-voice i::before, .stage-voice i::after {
+  display: block; width: 2px; height: 12px; background: currentColor; border-radius: 2px;
+}
+.stage-voice i { position: relative; margin: 0 7px; flex: none; }
+.stage-voice i::before, .stage-voice i::after { position: absolute; content: ''; left: -4px; top: 0; transform: scaleY(.5); }
+.stage-voice i::after { left: 4px; transform: scaleY(.7); }
+.is-playing .stage-voice i::before, .is-playing .stage-voice i::after {
+  animation: voice-level .55s ease-in-out infinite alternate;
+}
+.is-playing .stage-voice i::after { animation-delay: -.38s; }
+@keyframes voice-level { from { transform: scaleY(.32); } to { transform: scaleY(1); } }
+.reading-stage .stage-fold { flex: none; display: grid; place-items: center; width: 32px; height: 32px; color: var(--secondary); }
+.stage-cast {
+  position: relative; grid-area: cast; display: flex; align-items: start; gap: 8px;
+  min-width: 0; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent;
+  overscroll-behavior-inline: contain; padding: 14px 0;
+}
+.stage-cast button {
+  flex: none; display: grid; justify-items: center; gap: 8px;
+  min-width: 54px; max-width: 96px; color: var(--secondary); font: 14px/1.3 var(--display);
+}
+.stage-cast img {
+  display: block; width: 46px; height: 46px; border-radius: 50%; filter: grayscale(1);
+  opacity: .68; transition: opacity .18s, filter .18s;
+}
+.stage-cast [aria-current=true], .stage-cast button:hover { color: var(--accent); }
+.stage-cast button:hover img, .stage-cast [aria-current=true] img { opacity: 1; filter: none; }
+.stage-cast [aria-current=true] img { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stage-cast span { max-width: 100%; white-space: nowrap; }
+.stage-cast button:lang(zh) { max-width: none; }
+.crime .with-stage .audio-controls:not([hidden]) {
+  position: static; grid-area: controls; border: 0; border-top: 1px solid var(--line);
+  box-shadow: none; border-radius: 0; padding: 7px 0; gap: 6px; justify-content: space-between;
+}
+.with-stage .audio-toggle {
+  display: grid; place-items: center; padding: 0; width: 34px; height: 34px; flex: none;
+  color: var(--paper); background: var(--ink); border-radius: 50%;
+}
+.with-stage .audio-icon { margin-left: 2px; border-block-width: 5px; border-left-width: 8px; }
+.with-stage.is-playing .audio-icon { margin: 0; border-width: 0 2px; height: 11px; width: 8px; }
+.with-stage .audio-action { display: none; }
+.with-stage.is-buffering .audio-icon {
+  width: 16px; height: 16px; margin: 0; border-radius: 50%;
+  border: 2px solid currentColor; border-top-color: transparent; animation: wait-audio .9s linear infinite;
+}
+@keyframes wait-audio { to { transform: rotate(1turn); } }
+.with-stage .audio-speed { font-size: 13px; padding: 5px 0; }
+.with-stage .audio-time { font: 11px var(--sans); color: var(--secondary); white-space: nowrap; }
+.with-stage button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+@media (max-width: 1199px) {
+  .crime .audio-player.with-stage {
+    position: fixed; inset: auto 0 0; margin-inline: auto;
+    width: min(100%, 570px); max-width: 100%; border-bottom: none;
+    padding: 2px 18px max(10px,env(safe-area-inset-bottom));
+    grid-template-columns: minmax(0,1fr) auto;
+    grid-template-areas: 'place place' 'cast controls';
+    column-gap: 12px;
+    box-shadow: 0 -8px 22px color-mix(in srgb,var(--ink) 4%,transparent);
+  }
+  .crime .book { padding-bottom: 240px; }
+  .crime:has(.with-stage) .reading-tools { padding-right: 0; }
+  .reading-stage header { padding: 3px 0 0; gap: 6px; }
+  .stage-location, .stage-location:lang(zh) { font-size: 15px; }
+  .stage-voice { width: auto; max-width: 48%; order: 0; font-size: 12px; }
+  .stage-location span, .stage-voice span { text-wrap: balance; overflow-wrap: anywhere; }
+  .stage-voice span:lang(zh) { line-height: 1.35; }
+  .stage-cast { padding: 6px 0 0; gap: 7px; scrollbar-width: none; }
+  .stage-cast button { min-width: 48px; max-width: 94px; gap: 6px; font-size: 13px; }
+  .stage-cast button:lang(zh) { font-size: 12px; }
+  .stage-cast img { width: 36px; height: 36px; }
+  .crime .with-stage .audio-controls:not([hidden]) {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 3px;
+    justify-items: center; padding: 0 0 0 12px; border-top: 0; border-left: 1px solid var(--line);
+  }
+  .with-stage .audio-time { grid-column: 1 / -1; font-size: 10px; }
+  .with-stage .audio-toggle { width: 35px; height: 35px; }
+}
+@media (max-width: 370px) {
+  .crime .audio-player.with-stage { padding-inline: 12px; column-gap: 8px; }
+  .stage-location, .stage-location:lang(zh) { font-size: 14px; }
+  .stage-location, .stage-voice { gap: 4px; }
+  .reading-stage header { gap: 4px; }
+}
+@media (max-height: 480px) and (min-width: 600px) and (max-width: 1199px) {
+  .crime .audio-player.with-stage {
+    grid-template-columns: minmax(125px, 1fr) minmax(0, 2fr) auto;
+    grid-template-areas: 'place cast controls'; width: min(760px, 100%); padding-block: 5px;
+  }
+  .stage-voice { order: 1; max-width: none; width: 100%; }
+  .stage-cast { padding-block: 5px; }
+}
+@media (min-width: 571px) and (max-width: 1199px) {
+  .crime .audio-player.with-stage { border: 1px solid var(--line); border-radius: 10px; bottom: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .is-playing .stage-voice i::before, .is-playing .stage-voice i::after, .with-stage.is-buffering .audio-icon { animation: none; }
+}
+@media print { .crime .audio-player.with-stage { display: none; } }

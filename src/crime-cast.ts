@@ -51,3 +51,18 @@ const pattern = new RegExp([...aliases.keys()].sort((a,b) => b.length - a.length
 export function mentions(text: string) {
   return Array.from(text.matchAll(pattern), match => ({ id: aliases.get(match[0])!, start: match.index!, end: match.index! + match[0].length }))
 }
+
+// Each step is described from the perspective of the preceding person.
+export function connectionPath(from: number, to: number) {
+  const queue = [{ id: from, steps: [] as ReturnType<typeof relations> }]
+  const seen = new Set([from])
+  for (const { id, steps } of queue) {
+    if (id === to) return steps
+    for (const next of relations(id)) {
+      if (seen.has(next.id)) continue
+      seen.add(next.id)
+      queue.push({ id: next.id, steps: [...steps, next] })
+    }
+  }
+  return []
+}

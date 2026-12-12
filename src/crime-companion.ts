@@ -1,13 +1,12 @@
-import { cast, mentions, relations } from './crime-cast'
+import { mentions } from './crime-cast'
 import './crime-companion.css'
-import { mapMarkup, layoutMap } from './crime-map'
 
 type Anchor = { first: number; start: number; last: number; end: number; quote: string }
 type Note = Anchor & { id: string; body: string }
 const prefix = 'read-dostoevsky:crime-zh:note:'
 const escape = (value: string) => value.replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]!))
 
-export function attachCompanion(shell: HTMLElement, pause: () => void) {
+export function attachCompanion(shell: HTMLElement, pause: () => void, person: (id: number) => void) {
   const lifetime = new AbortController()
   const { signal } = lifetime
   const tools = document.querySelector<HTMLElement>('.companion-tools')!
@@ -70,15 +69,6 @@ export function attachCompanion(shell: HTMLElement, pause: () => void) {
     dialog.querySelector<HTMLElement>('[data-close]')!.onclick = () => dialog.close()
   }
 
-  function castIndex() {
-    open('人物关系', `<button type="button" class="companion-link" data-index>查看全部人物</button><div class="cast-grid">${cast.map((p,i) => `<button data-person="${i}"><img src="./portraits/${i}.webp" alt=""><span>${p.names[1] || p.name}</span></button>`).join('')}</div>`, 'cast')
-  }
-  function person(id: number) {
-    const p = cast[id]
-    open('人物关系', `<div class="character-intro"><img src="./portraits/${id}.webp" alt="${p.name}的文学角色插画"><div><h3>${p.name}</h3><small>${p.names.slice(1).join(' · ')}</small></div></div>
-      <p class="character-bio">${p.bio}</p><h4>与此人的关系</h4><div class="relation-list">${relations(id).map(r => `<button data-person="${r.id}"><span>${r.label}</span><strong>${cast[r.id].name}</strong><i aria-hidden="true">›</i></button>`).join('')}</div>
-      <button class="companion-link" data-index>查看全部人物</button>`, 'person')
-  }
   dialog.addEventListener('click', event => {
     if (event.target === dialog) {
       const r = dialog.getBoundingClientRect()
@@ -86,11 +76,6 @@ export function attachCompanion(shell: HTMLElement, pause: () => void) {
     }
     const button = event.target instanceof Element && event.target.closest<HTMLElement>('button')
     if (!button) return
-    if (button.dataset.person !== undefined) person(Number(button.dataset.person))
-    if (button.hasAttribute('data-index')) {
-      open('全书人物关系图', mapMarkup(), 'map')
-      layoutMap(dialog)
-    }
     if (button.dataset.note) {
       const note = notes.find(n => n.id === button.dataset.note)
       if (note) editor(note, note)
@@ -171,7 +156,6 @@ export function attachCompanion(shell: HTMLElement, pause: () => void) {
   pencil.onpointerdown = e => e.preventDefault()
   pencil.onclick = () => { if (selected) editor(selected) }
   tools.querySelector<HTMLElement>('[data-notes]')!.onclick = () => selected ? editor(selected) : noteList()
-  tools.querySelector<HTMLElement>('[data-cast]')!.onclick = castIndex
 
   // Keep reader text nodes intact so caret dragging and audio timing use the same offsets.
   const nameMark = typeof Highlight === 'function' ? new Highlight() : null
@@ -226,7 +210,6 @@ export function attachCompanion(shell: HTMLElement, pause: () => void) {
     pencil.remove()
     tools.hidden = true
     tools.querySelector<HTMLElement>('[data-notes]')!.onclick = null
-    tools.querySelector<HTMLElement>('[data-cast]')!.onclick = null
     CSS.highlights?.delete('cast-names')
     CSS.highlights?.delete('private-notes')
   }

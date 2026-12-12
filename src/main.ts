@@ -1,5 +1,8 @@
 import './style.css'
+import { icon, mountCharacters } from './crime-map'
 import { attachCompanion } from './crime-companion'
+import { mountReadingStage } from './reading-stage'
+import { SceneScore } from './scenes/score'
 import { ParagraphCursor } from './paragraph-cursor'
 
 type Book = {
@@ -13,7 +16,7 @@ type Book = {
 
 type Block =
   | { type: 'heading'; level: 2 | 3 | 4; text: string; id: string }
-  | { type: 'paragraph'; text: string; note: boolean }
+  | { type: 'paragraph'; text: string; note: boolean; firstLine: number; rows: string[] }
 
 type Timing = { i: number; start: number; end: number; score: number; track?: number }
 type AudioTrack = { file: string; duration: number }
@@ -64,7 +67,7 @@ app.innerHTML = `
   <header class="topbar">
     <button class="wordmark" type="button" aria-label="Choose a book">Dostoevsky</button>
     <p class="current-book" aria-live="polite"></p>
-    <div class="reading-tools"><div class="companion-tools" hidden><button type="button" data-notes>批注</button><button type="button" data-cast>人物</button></div><button class="edition-button" type="button" hidden></button>
+    <div class="reading-tools"><div class="companion-tools" hidden><button type="button" data-notes>批注</button></div><button class="cast-button" type="button" hidden aria-haspopup="dialog"></button><button class="edition-button" type="button" hidden></button>
     <button class="contents-button" type="button" aria-expanded="false" aria-controls="contents">Contents</button></div>
   </header>
   <aside class="library" aria-hidden="true">
@@ -111,6 +114,7 @@ let collapseTimer = 0
 let keyboardFocus = false
 
 function collapsePlayer() {
+  if (player.classList.contains('with-stage')) return
   clearTimeout(collapseTimer)
   if (controls.contains(document.activeElement)) reveal.focus({ preventScroll: true })
   controls.hidden = true
@@ -119,7 +123,7 @@ function collapsePlayer() {
 
 function scheduleCollapse() {
   clearTimeout(collapseTimer)
-  if (controls.hidden || (keyboardFocus && player.contains(document.activeElement))) return
+  if (player.classList.contains('with-stage') || controls.hidden || (keyboardFocus && player.contains(document.activeElement))) return
   collapseTimer = window.setTimeout(() => {
     if (CSS.supports('selector(select:open)') && controls.querySelector('select:open')) scheduleCollapse()
     else collapsePlayer()
@@ -184,6 +188,7 @@ speed.onchange = () => {
 
 function seekAudio(track: number, time: number, play: boolean) {
   bufferWait?.abort()
+  pausedByReader = !play
   if (track !== activeTrack || !audioReady) {
     loadAudioTrack(track, time, play)
     return
@@ -194,11 +199,15 @@ function seekAudio(track: number, time: number, play: boolean) {
   if (play) void playWhenBuffered().catch(updateAudioState)
 }
 const cursorButton = document.querySelector<HTMLButtonElement>('.reading-cursor')!
+function stageLimit() {
+  if (player.classList.contains('with-stage') && innerWidth < 1200) return player.getBoundingClientRect().top - 10
+  return innerHeight
+}
 const cursor = new ParagraphCursor(cursorButton, () => {
   const playing = !audio.paused || Boolean(bufferWait)
   if (playing) toggleAudio()
   return playing
-}, toggleAudio, seekAudio)
+}, toggleAudio, seekAudio, stageLimit, (index, fraction) => readingStage?.playback(index, fraction))
 cursorButton.onkeydown = (event) => {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
   event.preventDefault()
@@ -209,7 +218,7 @@ cursorButton.onkeydown = (event) => {
 const editionButton = document.querySelector<HTMLButtonElement>('.edition-button')!
 editionButton.addEventListener('click', () => {
   const next = activeBook === chineseCrime ? englishCrime : chineseCrime
-  const chapters = Array.from(shell.querySelectorAll('h3'))
+  const chapters = Array.from(shell.querySelectorAll('.book-body h3'))
   const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0
   const margin = chapters.length ? parseFloat(getComputedStyle(chapters[0]).scrollMarginTop) || 0 : 0
   const chapter = chapters.filter((heading) => heading.getBoundingClientRect().top <= padding + margin + 1).length - 1
@@ -227,7 +236,7 @@ window.addEventListener('pagehide', saveAudioPosition)
 window.addEventListener('scroll', updateProgress, { passive: true })
 window.addEventListener('wheel', suspendAudioFollow, { passive: true })
 window.addEventListener('touchstart', suspendAudioFollow, { passive: true })
-audioToggle.addEventListener('click', toggleAudio)
+audioToggle.addEventListener('click', () => toggleAudio(true))
 attachAudioEvents(audio)
 
 document.addEventListener('keydown', event => {
@@ -238,15 +247,18 @@ document.addEventListener('keydown', event => {
   if (target instanceof HTMLElement && (target.isContentEditable || target.closest('button,input,textarea,select,a[href],[role="button"]'))) return
   event.preventDefault()
   if (!event.repeat) {
-    if (audioReady || bufferWait) toggleAudio()
+    if (audioReady || bufferWait) toggleAudio(true)
   }
 })
+let readingStage: ReturnType<typeof mountReadingStage> | undefined
 let detachCompanion: (() => void) | undefined
 let opening = 0
 let restoring = false
 void openBook(activeBook)
 
 async function openBook(book: Book, chapter?: number) {
+  readingStage?.destroy()
+  readingStage = undefined
   detachCompanion?.()
   detachCompanion = undefined
   const version = ++opening
@@ -258,6 +270,8 @@ async function openBook(book: Book, chapter?: number) {
   discardNextAudio()
   audio.pause()
   player.setAttribute('aria-hidden', 'true')
+  player.classList.remove('scene-only', 'is-buffering')
+  suppressFollowUntil = 0
   cursor.clear()
   pausedByReader = false
   shell.onclick = null
@@ -279,12 +293,21 @@ async function openBook(book: Book, chapter?: number) {
   if (version !== opening) return
   const zh = book === chineseCrime
   const libraryBook = zh ? englishCrime : book
-  editionButton.hidden = libraryBook !== englishCrime
+  const crime = libraryBook === englishCrime
+  document.documentElement.lang = zh ? 'zh-CN' : 'en'
+  app.classList.toggle('crime', crime)
+  const wordmark = app.querySelector('button.wordmark')!
+  wordmark.setAttribute('aria-label', zh ? '选择书籍' : 'Choose a book')
+  const castButton = app.querySelector<HTMLButtonElement>('.cast-button')!
+  castButton.hidden = !crime
+  castButton.textContent = zh ? '人物' : 'Characters'
+  editionButton.hidden = !crime
   editionButton.textContent = zh ? 'English' : '中文'
   editionButton.lang = zh ? 'en' : 'zh-CN'
   document.querySelector('.contents-button')!.textContent = zh ? '目录' : 'Contents'
   contents.querySelector('.eyebrow')!.textContent = zh ? '目录' : 'Contents'
   const { author, blocks } = parseMarkdown(markdown)
+  const score = crime ? new SceneScore(zh) : undefined
   const headings = blocks.filter((block): block is Extract<Block, { type: 'heading' }> => block.type === 'heading')
 
   const guide = document.querySelector<HTMLAnchorElement>('.book-guide')
@@ -298,23 +321,53 @@ async function openBook(book: Book, chapter?: number) {
         <p class="book-year">${book.year}</p>
         <h1>${escapeHtml(book.title)}</h1>
         <p class="byline">${escapeHtml(author)}</p>
-        <span class="opening-rule" aria-hidden="true"></span>
+        ${crime ? `<div class="cover-actions">
+          <button class="start-reading">${zh ? '开始阅读' : 'Start reading'}${icon('arrow')}</button>
+        </div>` : '<span class="opening-rule" aria-hidden="true"></span>'}
       </header>
-      <div class="book-body">${renderBlocks(blocks, Boolean(book.audio), zh)}</div>
+      ${crime ? '<div class="cast-host"></div>' : ''}
+      <div class="book-body">${renderBlocks(blocks, Boolean(book.audio), zh, score)}</div>
       <footer class="book-end"><span>${zh ? '完' : 'End'}</span></footer>
     </article>`
 
-  document.querySelectorAll<HTMLAnchorElement>('.contents a').forEach((link) => link.addEventListener('click', closePanels))
+  if (score) {
+    const pause = () => { if (!audio.paused || bufferWait) toggleAudio() }
+    const showPerson = mountCharacters(shell.querySelector<HTMLElement>('.cast-host')!, zh, castButton, pause)
+    if (zh) detachCompanion = attachCompanion(shell, pause, showPerson)
+    readingStage = mountReadingStage({
+      zh, score, player, shell, showPerson,
+      active: () => !audio.paused || Boolean(bufferWait),
+      pin: show => show ? expandPlayer() : collapsePlayer(),
+    })
+    shell.querySelector<HTMLButtonElement>('.start-reading')!.onclick = () => shell.querySelector('.book-body h3')?.scrollIntoView()
+  }
+  contents.querySelectorAll<HTMLAnchorElement>('a').forEach(link => link.addEventListener('click', event => {
+    closePanels()
+    if (!score || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    const heading = document.getElementById(link.hash.slice(1))
+    if (!heading) return
+    // Keep the edition hash on reload. During playback an explicit chapter
+    // change moves both the cast and the narration to the new chapter.
+    event.preventDefault()
+    heading.scrollIntoView({ behavior: 'instant' })
+    if (audio.paused && !bufferWait) return
+    let paragraph = heading.nextElementSibling
+    while (paragraph?.matches('h2, h3, h4')) paragraph = paragraph.nextElementSibling
+    const first = paragraph?.querySelector<HTMLElement>('[data-sentence]')
+    const cue = first && timeline.find(item => item.i === Number(first.dataset.sentence))
+    if (cue) seekAudio(cue.track ?? 0, cue.start, true)
+    else toggleAudio()
+  }))
   document.querySelectorAll('[data-book]').forEach((item) => item.classList.toggle('is-active', (item as HTMLElement).dataset.book === libraryBook.id))
   history.replaceState(null, '', `#${book.id}`)
-  if (zh) detachCompanion = attachCompanion(shell, () => { if (!audio.paused || bufferWait) toggleAudio() })
   await prepareAudio(book, version)
   requestAnimationFrame(() => {
     if (version !== opening) return
     restoring = false
     if (chapter === undefined) restorePosition(book.id)
     else if (chapter < 0) scrollTo({ top: 0, behavior: 'instant' })
-    else shell.querySelectorAll('h3')[chapter]?.scrollIntoView({ behavior: 'instant' })
+    else shell.querySelectorAll('.book-body h3')[chapter]?.scrollIntoView({ behavior: 'instant' })
+    if (readingStage && audioReady && audio.paused && audio.currentTime > 0) updateAudioPosition()
     updateProgress()
   })
 }
@@ -325,16 +378,17 @@ function parseMarkdown(markdown: string) {
   const ids = new Map<string, number>()
   let author = 'Fyodor Dostoevsky'
   let paragraph: string[] = []
+  let firstLine = 0
   let note = false
 
   const flush = () => {
     const text = paragraph.join(' ').replace(/\s+/g, ' ').trim()
-    if (text && !/^Source:/i.test(text)) blocks.push({ type: 'paragraph', text: stripMarkdown(text), note })
+    if (text && !/^Source:/i.test(text)) blocks.push({ type: 'paragraph', text: stripMarkdown(text), note, firstLine, rows: paragraph })
     paragraph = []
     note = false
   }
 
-  for (const raw of lines) {
+  for (const [number, raw] of lines.entries()) {
     const line = raw.trim()
     if (!line) { flush(); continue }
     if (/^#\s/.test(line)) { flush(); continue }
@@ -348,6 +402,7 @@ function parseMarkdown(markdown: string) {
     }
     const isNote = line.startsWith('>')
     if (paragraph.length && note !== isNote) flush()
+    if (!paragraph.length) firstLine = number + 1
     note = isNote
     paragraph.push(line.replace(/^>\s?/, ''))
   }
@@ -363,12 +418,14 @@ function renderContentsLink(block: Extract<Block, { type: 'heading' }>) {
   return `<a class="level-${block.level}" href="#${block.id}">${escapeHtml(block.text)}</a>`
 }
 
-function renderBlocks(blocks: Block[], synchronized: boolean, chinese: boolean) {
+function renderBlocks(blocks: Block[], synchronized: boolean, chinese: boolean, score?: SceneScore) {
   let sentenceIndex = 0
   return blocks.map((block) => {
     if (block.type !== 'paragraph') return `<h${block.level} id="${block.id}">${escapeHtml(block.text)}</h${block.level}>`
+    const sentences = synchronized ? splitSentences(block.text, chinese) : []
+    if (score) score.addParagraph(block.firstLine, block.rows.map(row => stripMarkdown(row.replace(/\s+/g, ' '))), sentences)
     const text = synchronized
-      ? splitSentences(block.text, chinese).map((sentence) => `<span class="sentence" data-sentence="${sentenceIndex++}">${escapeHtml(sentence)}</span>`).join(chinese ? '' : ' ')
+      ? sentences.map((sentence) => `<span class="sentence" data-sentence="${sentenceIndex++}">${escapeHtml(sentence)}</span>`).join(chinese ? '' : ' ')
       : escapeHtml(block.text)
     return `<p class="${block.note ? 'note' : ''}">${text}</p>`
   }).join('')
@@ -440,7 +497,11 @@ async function prepareAudio(book: Book, version: number) {
   } catch (error) {
     if (version !== opening) return
     console.error(error)
-    player.setAttribute('aria-hidden', 'true')
+    // A failed timeline must not disable the cast while reading the text.
+    if (readingStage) {
+      player.classList.add('scene-only')
+      player.setAttribute('aria-hidden', 'false')
+    }
   }
 }
 
@@ -450,7 +511,7 @@ function bindSentenceInteraction() {
   if (activeBook === chineseCrime) {
     cursor.bind(sentenceElements, timeline)
     shell.onclick = (event) => {
-      if (!(event.target instanceof Element) || window.getSelection()?.toString()) return
+      if (!(event.target instanceof Element) || !event.target.closest('.book-body') || window.getSelection()?.toString()) return
       const span = event.target.closest('[data-sentence]')
       if (!span) {
         cursor.playFromWhitespace(event.clientX, event.clientY)
@@ -468,25 +529,25 @@ function bindSentenceInteraction() {
       sentence.classList.remove('sentence')
       return
     }
-    sentence.addEventListener('click', () => {
-      const track = timing.track ?? 0
-      if (track === activeTrack && audioReady) {
-        audio.currentTime = timing.start
-        void playWhenBuffered().catch(updateAudioState)
-      } else {
-        loadAudioTrack(track, timing.start, true)
-      }
-    })
+    sentence.addEventListener('click', () => seekAudio(timing.track ?? 0, timing.start, true))
   })
 }
 
-function toggleAudio() {
+function toggleAudio(fromPage = false) {
   pausedByReader = Boolean(bufferWait) || !audio.paused
   if (bufferWait) {
     bufferWait.abort()
     updateAudioState()
-  } else if (audio.paused) void playWhenBuffered().catch(updateAudioState)
-  else audio.pause()
+  } else if (audio.paused) {
+    const point = fromPage && readingStage?.readingPoint()
+    const cue = point && timeline.find(item => item.i >= point.index)
+    if (cue) seekAudio(cue.track ?? 0, cue.start, true)
+    else void playWhenBuffered().catch(updateAudioState)
+  } else {
+    // Stop any unfinished automatic scroll from changing the scene after pause.
+    if (readingStage && Date.now() >= suppressFollowUntil) scrollTo({ top: scrollY, behavior: 'instant' })
+    audio.pause()
+  }
 }
 
 async function playWhenBuffered() {
@@ -534,6 +595,7 @@ async function playWhenBuffered() {
 function updateAudioState() {
   const playing = !audio.paused && !audio.ended
   player.classList.toggle('is-playing', playing)
+  player.classList.toggle('is-buffering', Boolean(bufferWait))
   cursorButton.classList.toggle('paused-cursor', audioReady && audio.paused && !bufferWait && !audio.ended &&
     (pausedByReader || audio.currentTime > 0 || audio.played.length > 0))
   const zh = activeBook === chineseCrime
@@ -550,12 +612,22 @@ function updateAudioState() {
 }
 
 function updateAudioPosition() {
+  if (!audioReady) return
   const timings = trackTimelines[activeTrack] ?? []
   if (!timings.length) return
   const index = findTiming(audio.currentTime, timings)
   const timing = timings[index]
+  if (readingStage) {
+    const fraction = (audio.currentTime - timing.start) / Math.max(.001, timing.end - timing.start)
+    if (!audio.paused || pausedByReader || bufferWait) readingStage.playback(timing.i, fraction)
+    else if (!restoring && audio.currentTime > 0) {
+      // Preserve an exact, visible bookmark even if a line contains several voices.
+      const rect = sentenceElements[timing.i]?.getBoundingClientRect()
+      if (rect && rect.bottom > 64 && rect.top < stageLimit()) readingStage.playback(timing.i, fraction)
+    }
+  }
   if (activeBook === chineseCrime) {
-    cursor.show(timing, audio.currentTime, !audio.paused && Date.now() >= suppressFollowUntil)
+    cursor.show(timing, audio.currentTime, !audio.paused && !document.querySelector('dialog[open]') && Date.now() >= suppressFollowUntil)
     if (!audio.paused) audioFrame = requestAnimationFrame(updateAudioPosition)
     return
   }
@@ -573,7 +645,7 @@ function updateAudioPosition() {
     activeSentence?.style.removeProperty('--sentence-progress')
     activeSentence = sentence
     sentence?.classList.add('is-speaking')
-    followSentence(sentence)
+    if (!readingStage || !audio.paused) followSentence(sentence)
   }
   sentence?.style.setProperty('--sentence-progress', `${ratio * 100}%`)
   if (!audio.paused) audioFrame = requestAnimationFrame(updateAudioPosition)
@@ -591,14 +663,15 @@ function findTiming(time: number, timings: Timing[]) {
 }
 
 function followSentence(sentence: HTMLElement | null) {
-  if (!sentence || Date.now() < suppressFollowUntil) return
+  if (!sentence || document.querySelector('dialog[open]') || Date.now() < suppressFollowUntil) return
   const bounds = sentence.getBoundingClientRect()
-  if (bounds.top < innerHeight * .22 || bounds.bottom > innerHeight * .78) {
+  if (bounds.top < innerHeight * .22 || bounds.bottom > Math.min(innerHeight * .78, stageLimit())) {
     sentence.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
 }
 
-function suspendAudioFollow() {
+function suspendAudioFollow(event: Event) {
+  if (event.target instanceof Element && event.target.closest('.audio-player, dialog')) return
   suppressFollowUntil = Date.now() + 8000
 }
 
@@ -660,6 +733,10 @@ function loadAudioTrack(track: number, time = 0, autoplay = false) {
     audio.src = source.file
   }
   activeTrack = track
+  if (readingStage && (autoplay || pausedByReader)) {
+    const cues = trackTimelines[track]
+    if (cues?.length) readingStage.playback(cues[findTiming(time, cues)].i, 0)
+  }
   applySpeed()
   const requestPlay = () => {
     const version = opening
@@ -728,7 +805,7 @@ function updateProgress() {
 function restorePosition(id: string) {
   const ratio = Number(localStorage.getItem(`position:${id}`) ?? 0)
   const available = document.documentElement.scrollHeight - innerHeight
-  scrollTo({ top: Math.max(0, ratio * available) })
+  scrollTo({ top: Math.max(0, ratio * available), behavior: 'instant' })
   updateProgress()
 }
 

@@ -15,6 +15,8 @@ export class ParagraphCursor {
     private readonly pause: () => boolean,
     private readonly toggle: () => void,
     private readonly seek: (track: number, time: number, play: boolean) => void,
+    private readonly bottomLimit: () => number,
+    private readonly preview: (index: number, fraction: number) => void,
   ) {
     handle.onpointerdown = (event) => {
       if (!event.isPrimary || event.button !== 0 || !this.target) return
@@ -35,7 +37,10 @@ export class ParagraphCursor {
       const offset = point?.offset ?? range?.startOffset ?? 0
       const span = node?.parentElement
       const cue = this.cues.get(Number(span?.dataset.sentence))
-      if (node?.nodeType === Node.TEXT_NODE && cue) this.paint(cue, offset)
+      if (node?.nodeType === Node.TEXT_NODE && cue) {
+        this.paint(cue, offset)
+        this.preview(cue.i, offset / Math.max(1, node.textContent?.length ?? 0))
+      }
     }
     handle.onpointerup = (event) => this.finish(event, false)
     handle.onlostpointercapture = (event) => this.finish(event, true)
@@ -149,7 +154,7 @@ export class ParagraphCursor {
     this.paint(cue, offset)
     if (follow && this.handle.style.top !== previousLine) {
       const rect = this.handle.getBoundingClientRect()
-      if (rect.top < innerHeight * .18 || rect.bottom > innerHeight * .82) {
+      if (rect.top < innerHeight * .18 || rect.bottom > Math.min(innerHeight * .82, this.bottomLimit())) {
         this.handle.scrollIntoView({ behavior: 'smooth', block: 'center' })
       }
     }
@@ -185,6 +190,7 @@ export class ParagraphCursor {
     this.handle.classList.remove('dragging')
     if (cancelled) {
       this.paint(drag.origin.cue, drag.origin.offset)
+      this.preview(drag.origin.cue.i, drag.origin.offset / Math.max(1, this.nodes[drag.origin.cue.i].textContent?.length ?? 0))
       if (drag.playing) this.toggle()
       return
     }
